@@ -122,8 +122,9 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
 - **`s` there saves the draft as a new variant**, under a name you type, with an empty record. The one it came from
   stays as it is, with its record. `esc` throws the draft away.
 - **`f` makes one a favorite** (♥ after its name), or no longer one. Favorites stay at the top of the list, and of the
-  gate's, in their usual order. It changes only how the screen lists them: they are kept with the screen's preferences
-  (`dash.json`; a browser keeps its own), and a renamed one stays a favorite.
+  gate's, in their usual order. It changes only how they are listed: they are kept with the terminal screen's preferences
+  (`dash.json`), and the browser screen and the phone show the same ones (♥ on the phone) but can't change them. A
+  renamed one stays a favorite.
 - **`space` turns one off or on**, built in or your own. Off, it takes no new entries, open ones settle, and the hours
   don't count.
 - **`D` deletes one of yours** (it asks `y`). If it bought anything its record stays on file and open entries settle.
@@ -344,7 +345,7 @@ themes, `↑↓ ←→`, the wheel and clicks (see Mouse). Phones get pages of t
 
 <img width="1364" height="668" alt="The spot box in a browser" src="docs/screenshots/16-web-screen.png" />
 
-In a browser it is view only, even signed in. `q`, `P`, `L`, `r`, `R`, `D`, `space` and `e` do nothing there, and their
+In a browser it is view only, even signed in. `q`, `P`, `L`, `r`, `R`, `f`, `D`, `space` and `e` do nothing there, and their
 hints are not drawn. The settings box shows the settings but changes only what that browser's log box shows.
 The web screen writes no command files and never touches the terminal's `dash.json` or `view.json`: each browser keeps its own settings. It writes `view-web.json` (in the same tmpfs folder)
 with the coins and strikes its viewers have up, so the engine sends those strikes' contract history

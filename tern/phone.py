@@ -27,7 +27,7 @@ UI = ("phone", "full")
 PHONE = re.compile(r"iPhone|iPod|Android.*\bMobile\b|Windows Phone|Opera Mini")
 # Every key the desk's screen has, and where the app does it (the screen's own KEYS legend is for a keyboard)
 APP_KEYS = [("enter", "a variant \u2192 select"), ("space", "a variant \u2192 on / off"), ("e", "a variant \u2192 edit"),
-            ("f", "variants \u2192 the desk screen's favorites come first"),
+            ("f", "variants \u2192 the desk's favorites (\u2665) come first"),
             ("r", "a variant \u2192 rename"), ("R", "a variant \u2192 start over"), ("D", "a variant \u2192 delete"), ("L", "a variant \u2192 go live"),
             ("C", "the home page \u2192 coin"), ("c", "the chart \u2192 span"), ("V", "the book \u2192 paper / live"),
             ("s", "a report \u2192 save"), ("t", "the themes page \u2192 pick one"), ("T", "the themes page \u2192 pick one"),
@@ -161,7 +161,8 @@ def variant(scr, v: dict) -> dict:
             "win": f"{v['win']:.0%}" if v.get("win") is not None else "-", "t": f"{v['t']:+.2f}" if v.get("t") is not None else "-",
             "ct": f"{v['per_contract'] * 100:+.2f}¢" if v.get("per_contract") is not None else "-",
             "passed": bool((v.get("gate") or {}).get("passed")), "stopped": bool(v.get("stopped")),
-            "start": dash.money((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or ""}
+            "start": dash.money((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or "",
+            "fav": v["name"] in scr.favs}
 
 
 def book_view(scr) -> str:

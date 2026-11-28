@@ -434,7 +434,7 @@
       return [title("gate", el("small", {}, x.name)), el("h2", { style: { "margin-top": 0 } }, "paper checks", el("span", {}, "all are needed")), gateLines(x),
         el("h2", {}, "go live", el("span", {}, "all are needed")), rows(...x.live.map(c => el("div.row", {}, el("b", { cls: c.ok ? "up" : "dn" }, c.ok ? "✓" : "✗"), el("div.grow", {}, c.name, c.error && el("div.sub.dn", {}, c.error))))),
         x.note && el("p.warn", { style: { "margin-top": "10px" } }, x.note), el("h2", {}, "limits"), stats(x.limits, "three"),
-        el("h2", {}, "variants on paper"), rows(...x.rows.map(v => el("a.row", { "data-k": v.name, href: "#/variant/" + encodeURIComponent(v.name) }, el("div.grow", {}, el("span.trim", {}, el("b", { style: { color: "var(--variant)" } }, v.title), v.passed && el("span.up", {}, " ✓")),
+        el("h2", {}, "variants on paper"), rows(...x.rows.map(v => el("a.row", { "data-k": v.name, href: "#/variant/" + encodeURIComponent(v.name) }, el("div.grow", {}, el("span.trim", {}, el("b", { style: { color: "var(--variant)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" } }, " ♥"), v.passed && el("span.up", {}, " ✓")),
           el("div.meter", { style: { margin: "6px 0 0" }, cls: v.n >= 0 ? "ok" : "" }, el("i", { style: { width: (Math.abs(v.n) / most * 100).toFixed(1) + "%", background: v.n >= 0 ? "var(--up)" : "var(--dn)" } }))), el("b.num", { cls: v.role }, v.pnl))))];
     },
     reports(d, x) {

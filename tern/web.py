@@ -42,13 +42,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "web.html")
 
 # keys that only change what this viewer sees: they reach the screen; everything else stops here
-VIEW_KEYS = set("1234567890hjktTcCVef") | {"Enter", "Escape", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
+VIEW_KEYS = set("1234567890hjktTcCVe") | {"Enter", "Escape", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
                                        "Tab", "BackTab"}
 CONTROL_KEYS = {"q": "quit", "Q": "quit", "P": "engine pause/start", "s": "saving a report", "L": "live",
                 "r": "renaming", " ": "turning a variant on or off",
-                "D": "deleting", "R": "starting a variant over"}
+                "D": "deleting", "R": "starting a variant over", "f": "choosing favorites"}
 # border hints whose key changes something: not drawn on the web (⏎ selects a variant: it only views)
-CONTROL_HINTS = {"r", "R", "L", "P", "q", "space", "D"}
+CONTROL_HINTS = {"r", "R", "f", "L", "P", "q", "space", "D"}
 
 SESSION_IDLE = 120.0     # seconds without a request before a browser tab's screen is dropped
 VIEW_REFRESH = 10.0      # view-web.json is rewritten at least this often while anyone watches
@@ -135,8 +135,6 @@ def clean_prefs(d) -> dict:
     out = {}
     if not isinstance(d, dict):
         return out
-    if "favorites" in d:
-        out["favorites"] = dash.clean_favs(d["favorites"])
     d = {k: v for k, v in d.items() if v is None or isinstance(v, str)}   # (a list can't be looked up)
     for k, ok in (("series", cfgmod.SERIES), ("chart", dash.CHARTS)):
         if d.get(k) in ok:
@@ -177,8 +175,6 @@ class WebScreen(dash.Screen):
             self.chart = d["chart"]
         if "variant" in d:
             self.variant = d["variant"]
-        if "favorites" in d:
-            self.favs = d["favorites"]
         if "theme" in d:
             self.P.set_theme(d["theme"])
         if "tab" in d:
@@ -188,7 +184,7 @@ class WebScreen(dash.Screen):
 
     def current_prefs(self) -> dict:
         return {"series": self.series, "chart": self.chart, "theme": self.P.name,
-                "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab, "favorites": self.favs}
+                "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab}
 
     def save_prefs(self) -> None:                # kept by the browser (localStorage), not in dash.json
         self.prefs = self.current_prefs()
@@ -220,6 +216,7 @@ class WebScreen(dash.Screen):
     def read(self) -> None:
         self.alive, self.alive_at = self.hub.alive(), time.time()
         self.raw = self.hub.status()
+        self.favs = self.hub.favorites()         # the desk's favorites (f in the terminal), the same on every page
         self.apply_selected()                    # the variant this viewer selected, as the terminal screen does
 
     # ------------------------------------------------------------ drawing
@@ -268,6 +265,7 @@ class Hub:
         self.checked = 0.0
         self.alive_v, self.alive_at = False, 0.0
         self.view_sent, self.view_at = None, 0.0
+        self.favs_at: tuple = (None, [])         # (dash.json's stamp, its favorites)
         self.sent: dict[str, dict[str, float]] = {}   # app device id -> {command id: when sent}
 
     def status(self) -> dict:
@@ -283,6 +281,23 @@ class Hub:
                 except (OSError, json.JSONDecodeError):
                     pass
             return self.st
+
+    def favorites(self) -> list[str]:
+        """The terminal screen's favorites, from its dash.json: read again only when that file changes."""
+        path = os.path.join(self.runtime, "dash.json")
+        try:
+            st = os.stat(path)
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            return []
+        if stamp != self.favs_at[0]:
+            try:
+                with open(path) as fh:
+                    got = dash.clean_favs(json.load(fh).get("favorites"))
+            except (OSError, ValueError, AttributeError):
+                got = self.favs_at[1]
+            self.favs_at = (stamp, got)
+        return list(self.favs_at[1])
 
     def alive(self) -> bool:
         """Whether the engine's process is there. The screen asks the engine lock; the web reads /proc,

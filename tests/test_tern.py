@@ -2787,10 +2787,25 @@ class Favorites(Rig, unittest.TestCase):
         self.assertEqual(dash.clean_favs("base"), [])
         self.assertEqual(dash.clean_favs(["base", 3, "", "base", "late"]), ["base", "late"])
 
-    def test_the_web_screen_keeps_them_in_the_browser(self):
+    def test_the_phone_and_the_browser_show_the_desks(self):
+        import json
         from tern import web
-        self.assertIn("f", web.VIEW_KEYS)
-        self.assertEqual(web.clean_prefs({"favorites": ["late", None, "late"]})["favorites"], ["late"])
+        self.assertNotIn("f", web.VIEW_KEYS); self.assertIn("f", web.CONTROL_KEYS)      # chosen in the terminal only
+        self.assertNotIn("favorites", web.clean_prefs({"favorites": []}))
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            hub = web.Hub(d)
+            stale = {"series": "KXBTCD", "favorites": []}                    # what a phone kept from before
+            out = hub.phone({"page": "variants", "prefs": stale}); sid = out["sid"]
+            self.assertNotIn("favorites", out["prefs"])
+            self.press("5"); scr.var_sel = "late"; self.press("f")           # f on the desk
+            out = hub.phone({"sid": sid, "page": "variants", "prefs": stale})
+            rows = out["data"]["rows"]
+            self.assertEqual((rows[0]["name"], rows[0]["fav"], rows[1]["fav"]), ("late", True, False))
+            fresh = hub.phone({"page": "variants", "prefs": stale})            # a new session too
+            self.assertEqual(fresh["data"]["rows"][0]["name"], "late")
+            with open(os.path.join(d, "dash.json")) as fh:
+                self.assertEqual(json.load(fh)["favorites"], ["late"])       # the browser wrote nothing there
 
 
 class NoTwins(Rig, unittest.TestCase):
