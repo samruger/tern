@@ -2649,9 +2649,10 @@ class OwnVariants(Rig, unittest.TestCase):
         s = dash.Screen.__new__(dash.Screen)
         s.raw = {"variants": [{"name": "base-6"}, {"name": "base"}], "renamed": {"y": "base-6"}}
         s.variant = s.var_sel = s.edit_var = "y"
-        s.var_new, s.save_prefs, s.say = None, lambda: None, lambda m: None
+        s.var_new, s.save_prefs, s.say, s.favs = None, lambda: None, lambda m: None, ["y"]
         s.apply_selected()
-        self.assertEqual((s.variant, s.var_sel, s.edit_var), ("base-6", "base-6", "base-6"))
+        self.assertEqual((s.variant, s.var_sel, s.edit_var, s.favs), ("base-6", "base-6", "base-6", ["base-6"]))
+        self.assertEqual([v["name"] for v in s.st["variants"]], ["base-6", "base"])
 
     def test_only_so_many(self):
         from tern import variants
@@ -2727,6 +2728,66 @@ class OwnVariants(Rig, unittest.TestCase):
             k._command({"op": "live", "on": False})
             k._command({"op": "variant_delete", "variant": "base-2"})
             self.assertIn("deleted, kept for the record", run())
+
+
+class Favorites(Rig, unittest.TestCase):
+    """f: favorite variants stay at the top of the variants box, kept with the screen's prefs."""
+
+    def names(self):
+        return [v["name"] for v in self.scr.st["variants"]]
+
+    def test_f_moves_one_to_the_top_and_back(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            was = self.names()
+            self.press("5"); scr.var_sel = "late"; self.press("f")
+            self.assertEqual(self.names(), ["late"] + [n for n in was if n != "late"])
+            self.assertEqual((scr.var_sel, self.cmds()), ("late", []))      # the cursor stays on it; nothing is sent
+            self.assertIn("late ♥", self.text())
+            scr.var_sel = "band90"; self.press("f")
+            self.assertEqual(self.names()[:2], ["band90", "late"])           # favorites keep the engine's order
+            self.press(self.curses.KEY_DOWN)
+            self.assertEqual(scr.var_sel, "late")                            # ↑↓ walk the list as it shows
+            with open(os.path.join(d, "dash.json")) as fh:
+                self.assertEqual(json.load(fh)["favorites"], ["late", "band90"])
+            self.press("f")
+            self.assertEqual(self.names()[:1], ["band90"])
+            self.assertEqual(self.names()[1:], [n for n in was if n != "band90"])
+            from tern import dash, web
+            from unittest import mock
+            with mock.patch.object(dash, "Pal", web.WebPal):                 # a new screen starts with them
+                again = dash.Screen(web.VTerm(40, 120), d)
+            self.assertEqual(again.favs, ["band90"])
+
+    def test_f_only_on_the_variants(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.press("3", "f")
+            self.assertEqual(scr.favs, [])
+            self.press("5")
+            self.assertIn("avorite", self.text())
+
+    def test_a_renamed_favorite_stays_and_a_deleted_one_goes(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.new(k, name="mine"); self.new(k, name="other"); self.sync()
+            scr.favs = ["mine", "other"]; self.sync()
+            self.assertEqual(self.names()[:2], ["mine", "other"])
+            k._command({"op": "rename", "variant": "mine", "name": "ours"}); self.sync()
+            self.assertEqual((scr.favs, self.names()[0]), (["ours", "other"], "ours"))
+            k._command({"op": "variant_delete", "variant": "other"}); self.sync()
+            self.assertEqual(scr.favs, ["ours"])
+
+    def test_bad_favorites_in_dash_json_are_ignored(self):
+        from tern import dash
+        self.assertEqual(dash.clean_favs("base"), [])
+        self.assertEqual(dash.clean_favs(["base", 3, "", "base", "late"]), ["base", "late"])
+
+    def test_the_web_screen_keeps_them_in_the_browser(self):
+        from tern import web
+        self.assertIn("f", web.VIEW_KEYS)
+        self.assertEqual(web.clean_prefs({"favorites": ["late", None, "late"]})["favorites"], ["late"])
 
 
 class ScreenVariants(Rig, unittest.TestCase):

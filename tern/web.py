@@ -42,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "web.html")
 
 # keys that only change what this viewer sees: they reach the screen; everything else stops here
-VIEW_KEYS = set("1234567890hjktTcCVe") | {"Enter", "Escape", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
+VIEW_KEYS = set("1234567890hjktTcCVef") | {"Enter", "Escape", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
                                        "Tab", "BackTab"}
 CONTROL_KEYS = {"q": "quit", "Q": "quit", "P": "engine pause/start", "s": "saving a report", "L": "live",
                 "r": "renaming", " ": "turning a variant on or off",
@@ -135,6 +135,8 @@ def clean_prefs(d) -> dict:
     out = {}
     if not isinstance(d, dict):
         return out
+    if "favorites" in d:
+        out["favorites"] = dash.clean_favs(d["favorites"])
     d = {k: v for k, v in d.items() if v is None or isinstance(v, str)}   # (a list can't be looked up)
     for k, ok in (("series", cfgmod.SERIES), ("chart", dash.CHARTS)):
         if d.get(k) in ok:
@@ -175,6 +177,8 @@ class WebScreen(dash.Screen):
             self.chart = d["chart"]
         if "variant" in d:
             self.variant = d["variant"]
+        if "favorites" in d:
+            self.favs = d["favorites"]
         if "theme" in d:
             self.P.set_theme(d["theme"])
         if "tab" in d:
@@ -184,7 +188,7 @@ class WebScreen(dash.Screen):
 
     def current_prefs(self) -> dict:
         return {"series": self.series, "chart": self.chart, "theme": self.P.name,
-                "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab}
+                "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab, "favorites": self.favs}
 
     def save_prefs(self) -> None:                # kept by the browser (localStorage), not in dash.json
         self.prefs = self.current_prefs()

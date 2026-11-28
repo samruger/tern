@@ -405,7 +405,7 @@ HELP_BOXES = [
                     "↑↓ picks the strike the contract box shows"),
     ("⁴", "book", "the selected variant's money and record, its open positions, and what settled and was filled; (V) switches paper / live"),
     ("⁵", "variants", "each variant's hours, entries, P&L, ¢ a contract, win rate, t, and gate progress (yellow: still short); "
-                      "● selected, L live's, + one you made; the highlighted one's P&L by hour below"),
+                      "● selected, L live's, + one you made, ♥ a favorite (f; favorites stay at the top); the highlighted one's P&L by hour below"),
     ("⁶", "log", "what the engine did, newest at the bottom; scroll back with ↑↓. On its right: the coins, the selected variant's "
                   "slots, warnings, and every variant's day"),
     ("⁷", "gate", "what the selected variant still needs to go live, caps, and every variant side by side"),
@@ -455,6 +455,7 @@ HELP_KEYS = [
                 ("e", "edit the highlighted one's settings: s saves"),
                 ("", "them as a new variant, esc discards; that one"),
                 ("", "and its record stay as they are"),
+                ("f", "favorite: it stays at the top"),
                 ("space", "turn it on / off (asks y)"),
                 ("D", "delete it, if it is one you made"),
                 ("r", "rename it: its record takes the new name")]),
@@ -553,7 +554,7 @@ PANEL_KEYS = {
     "ladder": lambda s: [("C", "oin"), ("↑↓", " strike")],
     "book": lambda s: [("V", "iew"), ("L", "ive"), "↑↓"],
     "edit": lambda s: [("↑↓", " pick"), ("←→", " step"), ("enter", " type"), ("s", "ave as new"), ("esc", " discard")],
-    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("space", " on/off"), ("r", "ename"), ("D", "elete"), ("L", "ive"), "↑↓"],
+    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("space", " on/off"), ("r", "ename"), ("D", "elete"), ("L", "ive"), "↑↓"],
     "log": lambda s: [("t", "heme ", s.P.name), ("P", "ause" if s.alive else " start"), ("q", "uit"), "↑↓"],
     "gate": lambda s: [("L", "ive"), "↑↓"],
     "reports": lambda s: ([] if s.rep_sel.startswith("saved:") else [("s", "ave")]) + [("↑↓", " pick"), ("PgUp PgDn", " scroll")],
@@ -565,8 +566,15 @@ PANEL_KEYS = {
 
 # the keys that are some boxes' alone, and work only there (settings' own, and a variant's editor's, come first in key());
 # the rest, the log's t P q among them, work on every box
-KEYS_ON = {**dict.fromkeys("\n\r reD", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
+KEYS_ON = {**dict.fromkeys("\n\r reDf", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
            "L": ("book", "variants", "gate"), "s": ("reports",)}
+
+
+def clean_favs(d) -> list[str]:
+    """dash.json's favorites as the screen keeps them: names, each once."""
+    if not isinstance(d, list):
+        return []
+    return list(dict.fromkeys(n for n in d if isinstance(n, str) and 0 < len(n) <= 64))[:64]
 
 
 def selected_overlay(st: dict, name: str | None) -> dict:
@@ -629,6 +637,7 @@ class Screen:
         self.var_sel: str | None = None        # the variant the cursor is on in the variants box
         self.var_top = 0                       # first variant row shown when the list is taller than its box
         self.variant: str | None = None        # the variant selected (enter): the book, band and gate show it
+        self.favs: list[str] = []              # f: favorites, listed first in the variants box (and the gate's list)
         self.raw: dict = {}                    # status.json as the engine wrote it; self.st is it with that one selected
         self.set_sub = 0                       # in a slots / coins row of the settings box: the choice the cursor is on
         self.rep_list: list = []               # o: the reports there are (reports.index), looked up every 2 s
@@ -647,6 +656,7 @@ class Screen:
                 self.chart = d["chart"]
             if isinstance(d.get("variant"), str):
                 self.variant = d["variant"]
+            self.favs = clean_favs(d.get("favorites"))
             if d.get("log_filter") in LOG_FILTERS:
                 self.log_filter = d["log_filter"]
             if d.get("tab") in BOXES:
@@ -693,6 +703,11 @@ class Screen:
             self.var_sel = moved[self.var_sel]
         if self.edit_var in moved:
             self.edit_var = moved[self.edit_var]
+        favs = [moved.get(n, n) for n in self.favs]
+        if names:
+            favs = [n for n in favs if n in names]   # one deleted is no longer a favorite
+        if favs != self.favs:
+            self.favs = favs; self.save_prefs()
         if names and self.variant not in names:
             was, live = self.variant, (raw.get("live_cfg") or {}).get("variant")
             self.variant = live if live in names else names[0]
@@ -701,6 +716,9 @@ class Screen:
                 self.say(f"{was} is gone: {self.vn(self.variant)} is selected")
             self.save_prefs()
         self.st = selected_overlay(raw, self.variant)
+        if self.favs and self.st.get("variants"):     # favorites first, each part in the engine's order
+            fav = set(self.favs)
+            self.st = {**self.st, "variants": sorted(self.st["variants"], key=lambda v: v["name"] not in fav)}
         if self.var_new:
             vn = self.var_new                        # a draft was saved: highlight the new variant, close its box
             new = next((v["name"] for v in self.st.get("variants") or [] if v.get("by") == vn["cid"]), None)
@@ -724,7 +742,8 @@ class Screen:
         try:
             with open(self.prefs_path + ".tmp", "w") as fh:
                 json.dump({"series": self.series, "chart": self.chart, "theme": self.P.name,
-                           "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab}, fh)
+                           "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab,
+                           "favorites": self.favs}, fh)
             os.replace(self.prefs_path + ".tmp", self.prefs_path)
         except OSError:
             pass
@@ -1256,7 +1275,7 @@ class Screen:
         if self.var_sel not in names:
             self.var_sel = self.variant if self.variant in names else names[0]
         head = P(self.P.c("head"), bold=True)
-        nw = max([8] + [len(self.vn(n)) for n in names])   # the name column: as wide as the longest name
+        nw = max([8] + [len(self.vn(n)) + 2 * (n in self.favs) for n in names])   # as wide as the longest name (and ♥)
         cols = [("hours", 5), ("entries", 7), ("P&L", 9), ("¢/ct", 6), ("win", 4), ("t", 6)]
         gap = 1 + max(0, min(4, (w - 7 - nw - 37 - 7 - 26) // 7))   # between the columns: what the width allows
         at, cx = {}, x + 5 + nw
@@ -1293,6 +1312,8 @@ class Screen:
                 self.put(yy, x + 4, "+", R(P.c("key"), bold=True))
             on = v.get("on", True)
             self.put(yy, x + 5, f"{self.vn(v['name']):<{nw}}", R(P.c("variant") if on else P.grey, bold=on))
+            if v["name"] in self.favs:                   # f: a favorite, listed first
+                self.put(yy, x + 6 + len(self.vn(v["name"])), "♥", R(MAGENTA, bold=True))
             pc = f"{v['per_contract']*100:+.2f}" if v.get("per_contract") is not None else "-"
             win = f"{v['win']:.0%}" if v.get("win") is not None else "-"
             t = f"{v['t']:+.2f}" if v.get("t") is not None else "-"
@@ -1327,6 +1348,7 @@ class Screen:
         cur = next(v for v in vs if v["name"] == self.var_sel)
         nm = cur["name"] if self.vn(cur["name"]) == cur["name"] else f"{self.vn(cur['name'])} ({cur['name']})"
         nm = "+ " + nm if cur.get("own") else nm
+        nm = "♥ " + nm if cur["name"] in self.favs else nm
         self.put(gy - 1, x + 2, f"{nm}: ", P(P.c("variant"), bold=True))
         self.put(gy - 1, x + 4 + len(nm), (cur.get("desc") or "")[:w - 8 - len(nm)], P(WHITE))
         curve = cur.get("curve") or []
@@ -1375,6 +1397,20 @@ class Screen:
         self.book_view = "paper" if live and live != self.variant else None   # live's book is another variant's
         self.save_prefs(); self.apply_selected()
         self.say(f"{self.vn(self.variant)} selected: the book shows it" + (f" · live still trades {self.vn(live)}" if live and live != self.variant else ""))
+
+    def favorite(self) -> None:
+        """f: the highlighted variant is a favorite (listed first), or no longer one. Only this screen's list changes."""
+        cur = self.vrow(self.var_sel)
+        if cur is None:
+            self.say("no variants from the engine yet"); return
+        name = self.vn(cur["name"])
+        if cur["name"] in self.favs:
+            self.favs = [n for n in self.favs if n != cur["name"]]
+            self.say(f"{name} is no longer a favorite")
+        else:
+            self.favs = self.favs + [cur["name"]]
+            self.say(f"♥ {name} is a favorite: it stays at the top of the list")
+        self.save_prefs(); self.apply_selected()
 
     # ---- the variants: e, D, space, r
     def variant_key(self, ch: int) -> None:
@@ -3005,6 +3041,8 @@ class Screen:
             self.variant_key(ch)
         elif ch == ord("r"):
             self.rename_ask()
+        elif ch == ord("f"):
+            self.favorite()
         elif 0 < ch < 128 and chr(ch) in BOX_KEYS:
             self.show_tab(BOXES[BOX_KEYS.index(chr(ch))])
         elif tab_key:

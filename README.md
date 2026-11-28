@@ -121,6 +121,9 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
 - **`e` edits the highlighted one**, built in or your own: its settings open as a draft in the variants box, with the changes so far beside them. Change as many as you like; nothing is sent yet, and a changed one shows as `19 → 10 *`.
 - **`s` there saves the draft as a new variant**, under a name you type, with an empty record. The one it came from
   stays as it is, with its record. `esc` throws the draft away.
+- **`f` makes one a favorite** (♥ after its name), or no longer one. Favorites stay at the top of the list, and of the
+  gate's, in their usual order. It changes only how the screen lists them: they are kept with the screen's preferences
+  (`dash.json`; a browser keeps its own), and a renamed one stays a favorite.
 - **`space` turns one off or on**, built in or your own. Off, it takes no new entries, open ones settle, and the hours
   don't count.
 - **`D` deletes one of yours** (it asks `y`). If it bought anything its record stays on file and open entries settle.
@@ -253,6 +256,7 @@ Requests are signed (Ed25519 or RSA-PSS) in pure Python, checked against openssl
 | book, variants, gate | `L` | live: on with the selected variant, off, or moved to it |
 | variants | `enter` | select the highlighted one |
 | variants | `e` | edit the highlighted one; `s` saves a new variant, `esc` discards |
+| variants | `f` | favorite: keep the highlighted one at the top of the list |
 | variants | `space` | turn the highlighted one on / off (asks `y`) |
 | variants | `D` `r` | delete / rename it |
 | reports | `s` | save the one shown |
@@ -511,6 +515,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-28 | **Favorite variants:** `f` in the variants box marks the highlighted one with a ♥, and favorites stay at the top of the list. |
 | 2026-11-26 | **The spot chart holds still:** its columns sit on fixed clock times, so what has passed stays as it was and the chart steps left one column at a time, and its price range is round numbers that widen the moment spot leaves them and shrink only when it fills a third of them. On the screen and the phone pages. |
 | 2026-11-25 | **The paired Android app controls the desk** (app 1.1): everything the screen does, signed on the phone with a key in its secure hardware and your fingerprint, which live asks for every time. Pair a phone from the settings box (APP). The WEB rows are now `browsers` and `the app`, with separate switches. Browsers stay view only. |
 | 2026-11-25 | **Renaming one of your own variants moves its record to the new name**, with the settings log, live and the variants made from it, so the old name is left nowhere. A copy made without a name is called after what its parent is called now (base-6 gives base-8), not its old key. |
