@@ -130,6 +130,7 @@
   /* the app's own: its controls, and the questions they ask, as the desk's boxes ask them, along the bottom */
   .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; } .tools .act { margin-top: 10px; background: var(--fill); color: var(--text); font-weight: 400; }
   .tools .act.off { color: var(--grey); }
+  .tools .act.fav { color: var(--key); font-weight: 700; }
   .act.red { background: var(--dn); color: var(--bg); } .act.no { background: var(--bg); color: var(--text); font-weight: 400; }
   .draft { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 4px 0 0; }
   #sheet { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; justify-content: flex-end; background: color-mix(in srgb, var(--bg) 55%, transparent); }
@@ -752,7 +753,7 @@
     // a tap on one of them, in the page or in the question
     function press(b) {
       const x = data, v = b.dataset.v, row = () => (x.groups ? x.groups.flatMap(z => z.rows) : x.rows || []).find(r => r.key === v);
-      const DO = { on: turn, rename, reset, delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
+      const DO = { on: turn, rename, reset, fav: x => act({ op: "favorite", variant: x.name, on: !x.fav }), delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
         save: () => act({ op: "report_save", report: x.id }), change: () => row() && change(row()), rule: () => row() && setRule(x, row()), nudge: () => nudge(b), chip: () => chip(b) };
       if (DO[b.dataset.do] && (asked ? b.closest("#sheet") : !b.closest("#sheet"))) DO[b.dataset.do](x);
     }
@@ -765,7 +766,7 @@
     const tool = (what, text, cls) => el("button.act", { "data-do": what, cls }, text);
     return {
       hear, follow,
-      variant: x => [el("div.tools", {}, tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("reset", "start over"),
+      variant: x => [el("div.tools", {}, tool("fav", x.fav ? "♥ favorite" : "♡ favorite", x.fav ? "fav" : ""), tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("reset", "start over"),
           x.own ? tool("delete", "delete") : el("div.act.off", {}, "built in")),
         tool("live", x.live_ask.kind === "off" ? "live off" : x.live_ask.kind === "move" ? "move live here" : "go live", "red")],
       report: x => x.id.startsWith("saved:") ? null : tool("save", "save this report"),

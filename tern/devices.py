@@ -165,7 +165,7 @@ class Devices:
             raise Refused("not signed by this phone's key")
         if abs(now - req["ts"]) > SKEW:
             raise Refused(f"the phone's clock is {abs(now - req['ts']):.0f} s off the desk's")
-        if req["cmd"].get("op") in ("live", "variant_on") and not isinstance(req["cmd"].get("on"), bool):
+        if req["cmd"].get("op") in ("live", "variant_on", "favorite") and not isinstance(req["cmd"].get("on"), bool):
             raise Refused("the request was malformed")
         if key == "everyday" and cfg is not None and needs_live(req["cmd"], cfg, armed):
             raise Refused("live needs your fingerprint")

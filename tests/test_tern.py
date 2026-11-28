@@ -2653,6 +2653,7 @@ class OwnVariants(Rig, unittest.TestCase):
         s.raw = {"variants": [{"name": "base-6"}, {"name": "base"}], "renamed": {"y": "base-6"}}
         s.variant = s.var_sel = s.edit_var = "y"
         s.var_new, s.save_prefs, s.say, s.favs = None, lambda: None, lambda m: None, ["y"]
+        s.store_favs = lambda favs: setattr(s, "favs", favs)
         s.apply_selected()
         self.assertEqual((s.variant, s.var_sel, s.edit_var, s.favs), ("base-6", "base-6", "base-6", ["base-6"]))
         self.assertEqual([v["name"] for v in s.st["variants"]], ["base-6", "base"])
@@ -2752,8 +2753,10 @@ class Favorites(Rig, unittest.TestCase):
             self.assertEqual(self.names()[:2], ["band90", "late"])           # favorites keep the engine's order
             self.press(self.curses.KEY_DOWN)
             self.assertEqual(scr.var_sel, "late")                            # ↑↓ walk the list as it shows
-            with open(os.path.join(d, "dash.json")) as fh:
+            with open(os.path.join(d, "favorites.json")) as fh:
                 self.assertEqual(json.load(fh)["favorites"], ["late", "band90"])
+            with open(os.path.join(d, "dash.json")) as fh:
+                self.assertNotIn("favorites", json.load(fh))                 # their own file, not the screen's prefs
             self.press("f")
             self.assertEqual(self.names()[:1], ["band90"])
             self.assertEqual(self.names()[1:], [n for n in was if n != "band90"])
@@ -2775,7 +2778,8 @@ class Favorites(Rig, unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             k, scr = self.setup(d)
             self.new(k, name="mine"); self.new(k, name="other"); self.sync()
-            scr.favs = ["mine", "other"]; self.sync()
+            from tern import dash
+            dash.write_favs(d, ["mine", "other"]); self.sync()
             self.assertEqual(self.names()[:2], ["mine", "other"])
             k._command({"op": "rename", "variant": "mine", "name": "ours"}); self.sync()
             self.assertEqual((scr.favs, self.names()[0]), (["ours", "other"], "ours"))
@@ -2804,8 +2808,8 @@ class Favorites(Rig, unittest.TestCase):
             self.assertEqual((rows[0]["name"], rows[0]["fav"], rows[1]["fav"]), ("late", True, False))
             fresh = hub.phone({"page": "variants", "prefs": stale})            # a new session too
             self.assertEqual(fresh["data"]["rows"][0]["name"], "late")
-            with open(os.path.join(d, "dash.json")) as fh:
-                self.assertEqual(json.load(fh)["favorites"], ["late"])       # the browser wrote nothing there
+            with open(os.path.join(d, "favorites.json")) as fh:
+                self.assertEqual(json.load(fh)["favorites"], ["late"])
 
 
 class NoTwins(Rig, unittest.TestCase):
@@ -2939,6 +2943,44 @@ class StartOver(Rig, unittest.TestCase):
         from tern import web
         self.assertIn("R", web.CONTROL_KEYS); self.assertNotIn("R", web.VIEW_KEYS)
         self.assertEqual(web.ENGINE_OPS["reset"], ("variant",))
+
+
+class PhoneFavorites(Rig, unittest.TestCase):
+    """The app's ♥: favorites set from a paired phone, the same list as the terminal's f."""
+
+    def test_the_app_sets_one_and_the_terminal_follows(self):
+        import json
+        from tern import web, devices
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            hub = web.Hub(d)
+            phone = {"id": "p1", "name": "pixel"}
+            self.assertEqual(hub.act(phone, {"op": "favorite", "variant": "late", "on": True}), {"id": "", "say": "♥ late is a favorite"})
+            self.assertIn("already", hub.act(phone, {"op": "favorite", "variant": "late", "on": True})["say"])
+            self.sync()
+            self.assertEqual([v["name"] for v in scr.st["variants"]][0], "late")    # the terminal picks it up
+            self.press("5"); scr.var_sel = "band90"; self.press("f")                 # and adds to it, not over it
+            with open(os.path.join(d, "favorites.json")) as fh:
+                self.assertEqual(json.load(fh)["favorites"], ["late", "band90"])
+            out = hub.phone({"page": "variant", "arg": "band90"})
+            self.assertTrue(out["data"]["fav"])
+            self.assertIn("no longer", hub.act(phone, {"op": "favorite", "variant": "band90", "on": False})["say"])
+            self.sync(); self.assertEqual(scr.favs, ["late"])
+            for bad in ({"op": "favorite", "variant": "nope", "on": True}, {"op": "favorite", "variant": "late"}):
+                with self.assertRaises(devices.Refused):
+                    hub.act(phone, bad)
+
+    def test_favorites_kept_in_dash_json_at_first_carry_over(self):
+        import json
+        from tern import dash
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "dash.json"), "w") as fh:
+                json.dump({"favorites": ["calm"]}, fh)
+            self.assertEqual(dash.read_favs(d), (None, ["calm"]))
+            k, scr = self.setup(d)
+            self.assertEqual(scr.st["variants"][0]["name"], "calm")
+            self.press("5"); scr.var_sel = "late"; self.press("f")
+            self.assertEqual(dash.read_favs(d)[1], ["calm", "late"])
 
 
 class ScreenVariants(Rig, unittest.TestCase):
@@ -4518,7 +4560,7 @@ class Phone(Rig, unittest.TestCase):
         import re
         from tern import web
         inside, _ = self.controls_part()
-        fields = {**web.ENGINE_OPS, "engine": ("run",), "report_save": ("report",)}
+        fields = {**web.ENGINE_OPS, "engine": ("run",), "report_save": ("report",), "favorite": ("variant", "on")}
         built = re.findall(r'\{ op: "(\w+)"((?:, [^{}]*?)?) \}', inside)
         self.assertEqual(len(built), len(re.findall(r"\bop\s*:", inside)))          # no op made any other way
         self.assertNotRegex(inside, r"\.op\s*=[^=]|\[\"op\"\]")
@@ -4653,7 +4695,7 @@ class Phone(Rig, unittest.TestCase):
             k, hub = self.hub(d)
             self.new(k, "base", "mine", cap=3); self.sync()
             got, sent = self.browse(hub, d, stub=True, control=True)
-            self.assertEqual(got["buttons"], ["on", "edit", "rename", "reset", "delete", "live"])
+            self.assertEqual(got["buttons"], ["fav", "on", "edit", "rename", "reset", "delete", "live"])
             self.assertEqual(got["on"][0], "turn mine off")
             self.assertIn("Turn mine off? No new entries; its open ones settle.", got["on"][1])
             self.assertEqual(got["said"], "the engine says 1")                       # /act's say, then the engine's answer
@@ -4686,7 +4728,7 @@ class Phone(Rig, unittest.TestCase):
             self.assertEqual(got["rename"], "rename mine")
             self.assertEqual(got["log"], [[{"op": "rename", "variant": "mine", "name": "ours"}, False]])
             self.assertEqual(got["moved"], "#/variant/ours")
-            self.assertEqual(got["buttons"], ["on", "edit", "rename", "reset", "delete", "live"])     # its own, under its own name
+            self.assertEqual(got["buttons"], ["fav", "on", "edit", "rename", "reset", "delete", "live"])     # its own, under its own name
             self.assertIn("1 change, not saved", got["draft"])
 
     CUTS = """

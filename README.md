@@ -122,9 +122,9 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
 - **`s` there saves the draft as a new variant**, under a name you type, with an empty record. The one it came from
   stays as it is, with its record. `esc` throws the draft away.
 - **`f` makes one a favorite** (♥ after its name), or no longer one. Favorites stay at the top of the list, and of the
-  gate's, in their usual order. It changes only how they are listed: they are kept with the terminal screen's preferences
-  (`dash.json`), and the browser screen and the phone show the same ones (♥ on the phone) but can't change them. A
-  renamed one stays a favorite.
+  gate's, in their usual order. It changes only how they are listed. There is one list, in `favorites.json`: the
+  terminal, the browser screen and the phone all show it, and the app's variant page has a `♡ favorite` button that
+  changes it (a browser only looks). A renamed one stays a favorite.
 - **`space` turns one off or on**, built in or your own. Off, it takes no new entries, open ones settle, and the hours
   don't count.
 - **`D` deletes one of yours** (it asks `y`). If it bought anything its record stays on file and open entries settle.
@@ -480,7 +480,7 @@ an hourly `state.json.bak` that is loaded if the main file is damaged), the
 history files that are only ever appended to (`live-trades.jsonl`, `live-curve.jsonl`),
 the variants' records (`shadow.json`, open entries, and
 `shadow-settled.jsonl`, append-only), `settings-log.jsonl`, `names.json` (display
-names, once something is renamed), `variants.json` (your own variants, and which are off), `dash.json` (the screen's preferences), `ticks/`,
+names, once something is renamed), `variants.json` (your own variants, and which are off), `dash.json` (the screen's preferences), `favorites.json` (the favorite variants), `ticks/`,
 `tern.log` and `cmd/` (commands from the screen). The live
 status file and the screen's selection live in tmpfs (`$XDG_RUNTIME_DIR/tern-*`),
 because they are rewritten every second.
@@ -523,6 +523,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-28 | **Favorites on the phone:** the app's variant page has a ♡ button, and the phone, the browser and the terminal share one list of favorites. |
 | 2026-11-28 | **`R` starts a variant over:** same settings, an empty record and the gate from zero; the record so far is kept as an earlier run in `tern report`. On the phone's variant page too. |
 | 2026-11-28 | **No duplicate variants:** a new variant can't have the same settings as one already in the list; the draft says which one it matches. `e` then `s` with nothing changed no longer makes a copy. |
 | 2026-11-28 | **Favorite variants:** `f` in the variants box marks the highlighted one with a ♥, and favorites stay at the top of the list. |

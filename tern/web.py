@@ -216,7 +216,7 @@ class WebScreen(dash.Screen):
     def read(self) -> None:
         self.alive, self.alive_at = self.hub.alive(), time.time()
         self.raw = self.hub.status()
-        self.favs = self.hub.favorites()         # the desk's favorites (f in the terminal), the same on every page
+        self.load_favs()                         # the desk's favorites (f, the app's ♥), the same on every page
         self.apply_selected()                    # the variant this viewer selected, as the terminal screen does
 
     # ------------------------------------------------------------ drawing
@@ -265,7 +265,6 @@ class Hub:
         self.checked = 0.0
         self.alive_v, self.alive_at = False, 0.0
         self.view_sent, self.view_at = None, 0.0
-        self.favs_at: tuple = (None, [])         # (dash.json's stamp, its favorites)
         self.sent: dict[str, dict[str, float]] = {}   # app device id -> {command id: when sent}
 
     def status(self) -> dict:
@@ -281,23 +280,6 @@ class Hub:
                 except (OSError, json.JSONDecodeError):
                     pass
             return self.st
-
-    def favorites(self) -> list[str]:
-        """The terminal screen's favorites, from its dash.json: read again only when that file changes."""
-        path = os.path.join(self.runtime, "dash.json")
-        try:
-            st = os.stat(path)
-            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
-        except OSError:
-            return []
-        if stamp != self.favs_at[0]:
-            try:
-                with open(path) as fh:
-                    got = dash.clean_favs(json.load(fh).get("favorites"))
-            except (OSError, ValueError, AttributeError):
-                got = self.favs_at[1]
-            self.favs_at = (stamp, got)
-        return list(self.favs_at[1])
 
     def alive(self) -> bool:
         """Whether the engine's process is there. The screen asks the engine lock; the web reads /proc,
@@ -390,6 +372,8 @@ class Hub:
             else:
                 cid = note("stopping the engine from the app") if dash.engine_alive(self.runtime) else ""
                 say = dash.stop_engine(self.runtime, self.status().get("pid"))
+        elif op == "favorite" and isinstance(cmd.get("variant"), str) and isinstance(cmd.get("on"), bool):
+            say, cid = self.favorite(cmd["variant"], cmd["on"]), ""
         elif op == "report_save" and isinstance(cmd.get("report"), str):
             try:
                 say = "saved report " + reports.save(self.runtime, cmd["report"])
@@ -404,6 +388,22 @@ class Hub:
                 mine = self.sent.setdefault(device["id"], {})
                 mine[cid] = time.time()
         return {"id": cid, "say": say}
+
+    def favorite(self, name: str, on: bool) -> str:
+        """The app's ♥: a variant is a favorite (listed first, on every screen), or no longer one."""
+        names = {v["name"]: v for v in self.status().get("variants") or []}
+        if name not in names:
+            raise devices.Refused(f"no variant {name!r}" if names else "waiting for the engine")
+        shown = (self.status().get("variant_names") or {}).get(name) or names[name].get("title") or name
+        with self.lock:
+            favs = dash.read_favs(self.runtime)[1]
+            if (name in favs) == on:
+                return f"{shown} is {'already' if on else 'not'} a favorite"
+            try:
+                dash.write_favs(self.runtime, favs + [name] if on else [n for n in favs if n != name])
+            except OSError as ex:
+                raise devices.Refused(f"favorites not saved: {getattr(ex, 'strerror', None) or ex}") from None
+        return f"♥ {shown} is a favorite" if on else f"{shown} is no longer a favorite"
 
     def results_for(self, device_id: str) -> dict:
         """The engine's answers to the commands this app sent in the last minute."""

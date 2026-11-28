@@ -574,10 +574,42 @@ KEYS_ON = {**dict.fromkeys("\n\r reDfR", ("variants",)), "C": ("spot", "contract
 
 
 def clean_favs(d) -> list[str]:
-    """dash.json's favorites as the screen keeps them: names, each once."""
+    """Favorites as the screens keep them: names, each once."""
     if not isinstance(d, list):
         return []
     return list(dict.fromkeys(n for n in d if isinstance(n, str) and 0 < len(n) <= 64))[:64]
+
+
+FAVS = "favorites.json"     # the favorites (f, the phone's ♥): the terminal's, the web's and the phone's alike
+
+
+def read_favs(runtime: str) -> tuple[tuple | None, list[str]]:
+    """(the file's stamp, the favorites in it). One from before it existed: dash.json's, where they were kept at first."""
+    path = os.path.join(runtime, FAVS)
+    try:
+        with open(path) as fh:
+            st = os.fstat(fh.fileno())
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+            try:
+                d = json.load(fh)
+            except ValueError:
+                return stamp, []
+        return stamp, clean_favs(d.get("favorites") if isinstance(d, dict) else None)
+    except FileNotFoundError:
+        try:
+            with open(os.path.join(runtime, "dash.json")) as fh:
+                return None, clean_favs(json.load(fh).get("favorites"))
+        except (OSError, ValueError, AttributeError):
+            return None, []
+    except OSError:
+        return None, []
+
+
+def write_favs(runtime: str, favs: list[str]) -> None:
+    path = os.path.join(runtime, FAVS)
+    with open(path + ".tmp", "w") as fh:
+        json.dump({"favorites": clean_favs(favs)}, fh)
+    os.replace(path + ".tmp", path)
 
 
 def selected_overlay(st: dict, name: str | None) -> dict:
@@ -641,6 +673,7 @@ class Screen:
         self.var_top = 0                       # first variant row shown when the list is taller than its box
         self.variant: str | None = None        # the variant selected (enter): the book, band and gate show it
         self.favs: list[str] = []              # f: favorites, listed first in the variants box (and the gate's list)
+        self.favs_stamp: tuple | None = None   # favorites.json's, when last read: read() picks up the phone's changes
         self.raw: dict = {}                    # status.json as the engine wrote it; self.st is it with that one selected
         self.set_sub = 0                       # in a slots / coins row of the settings box: the choice the cursor is on
         self.rep_list: list = []               # o: the reports there are (reports.index), looked up every 2 s
@@ -659,7 +692,6 @@ class Screen:
                 self.chart = d["chart"]
             if isinstance(d.get("variant"), str):
                 self.variant = d["variant"]
-            self.favs = clean_favs(d.get("favorites"))
             if d.get("log_filter") in LOG_FILTERS:
                 self.log_filter = d["log_filter"]
             if d.get("tab") in BOXES:
@@ -667,6 +699,7 @@ class Screen:
             self.P.set_theme(d.get("theme"))
         except (OSError, json.JSONDecodeError, AttributeError, TypeError):
             pass
+        self.load_favs()
 
     # ------------------------------------------------------------ io
     def read(self) -> None:
@@ -681,6 +714,7 @@ class Screen:
                     self.st_stamp = stamp
         except (OSError, json.JSONDecodeError):
             pass
+        self.load_favs()
         self.apply_selected()
         self.pairing()
         for cid in list(self.pending):
@@ -693,6 +727,22 @@ class Screen:
                 self.say("no answer from the engine (is it running? press P)"); self.pending.pop(cid)
                 if self.var_new and self.var_new["cid"] == cid:
                     self.var_new = None
+
+    def load_favs(self) -> None:
+        """favorites.json again, when it has changed (the phone's ♥, another screen's f)."""
+        stamp, favs = read_favs(self.runtime)
+        if stamp is None and favs:                   # still in dash.json, from before their own file: moved there
+            self.store_favs(favs)
+        elif stamp is None or stamp != self.favs_stamp:
+            self.favs, self.favs_stamp = favs, stamp
+
+    def store_favs(self, favs: list[str]) -> None:
+        self.favs = favs
+        try:
+            write_favs(self.runtime, favs)
+            self.favs_stamp = read_favs(self.runtime)[0]
+        except OSError as ex:
+            self.say(f"favorites not saved: {getattr(ex, 'strerror', None) or ex}")
 
     def apply_selected(self) -> None:
         """self.st from self.raw, with the selected variant's record in it. One that is gone (deleted) or was never
@@ -710,7 +760,7 @@ class Screen:
         if names:
             favs = [n for n in favs if n in names]   # one deleted is no longer a favorite
         if favs != self.favs:
-            self.favs = favs; self.save_prefs()
+            self.store_favs(favs)
         if names and self.variant not in names:
             was, live = self.variant, (raw.get("live_cfg") or {}).get("variant")
             self.variant = live if live in names else names[0]
@@ -745,8 +795,7 @@ class Screen:
         try:
             with open(self.prefs_path + ".tmp", "w") as fh:
                 json.dump({"series": self.series, "chart": self.chart, "theme": self.P.name,
-                           "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab,
-                           "favorites": self.favs}, fh)
+                           "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab}, fh)
             os.replace(self.prefs_path + ".tmp", self.prefs_path)
         except OSError:
             pass
@@ -1408,13 +1457,14 @@ class Screen:
         if cur is None:
             self.say("no variants from the engine yet"); return
         name = self.vn(cur["name"])
+        self.load_favs()                             # (the phone may have changed them)
         if cur["name"] in self.favs:
-            self.favs = [n for n in self.favs if n != cur["name"]]
+            self.store_favs([n for n in self.favs if n != cur["name"]])
             self.say(f"{name} is no longer a favorite")
         else:
-            self.favs = self.favs + [cur["name"]]
+            self.store_favs(self.favs + [cur["name"]])
             self.say(f"♥ {name} is a favorite: it stays at the top of the list")
-        self.save_prefs(); self.apply_selected()
+        self.apply_selected()
 
     def reset_ask(self) -> None:
         """R: the highlighted variant starts over with an empty record; the one so far is kept as an earlier run."""
