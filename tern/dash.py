@@ -459,7 +459,9 @@ HELP_KEYS = [
                 ("f", "favorite: it stays at the top"),
                 ("space", "turn it on / off (asks y)"),
                 ("D", "delete it, if it is one you made"),
-                ("r", "rename it: its record takes the new name")]),
+                ("r", "rename it: its record takes the new name"),
+                ("R", "start it over: an empty record, the gate from"),
+                ("", "zero; tern report keeps the old run (asks y)")]),
      ("trade", [("L", "live: on with the selected variant, off, or"),
                 ("", "moved to it (type \"live\")")]),
      ("settings", [("↑↓", "pick a setting"),
@@ -555,7 +557,7 @@ PANEL_KEYS = {
     "ladder": lambda s: [("C", "oin"), ("↑↓", " strike")],
     "book": lambda s: [("V", "iew"), ("L", "ive"), "↑↓"],
     "edit": lambda s: [("↑↓", " pick"), ("←→", " step"), ("enter", " type"), ("s", "ave as new"), ("esc", " discard")],
-    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("space", " on/off"), ("r", "ename"), ("D", "elete"), ("L", "ive"), "↑↓"],
+    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("space", " on/off"), ("r", "ename"), ("R", "eset"), ("D", "elete"), ("L", "ive"), "↑↓"],
     "log": lambda s: [("t", "heme ", s.P.name), ("P", "ause" if s.alive else " start"), ("q", "uit"), "↑↓"],
     "gate": lambda s: [("L", "ive"), "↑↓"],
     "reports": lambda s: ([] if s.rep_sel.startswith("saved:") else [("s", "ave")]) + [("↑↓", " pick"), ("PgUp PgDn", " scroll")],
@@ -567,7 +569,7 @@ PANEL_KEYS = {
 
 # the keys that are some boxes' alone, and work only there (settings' own, and a variant's editor's, come first in key());
 # the rest, the log's t P q among them, work on every box
-KEYS_ON = {**dict.fromkeys("\n\r reDf", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
+KEYS_ON = {**dict.fromkeys("\n\r reDfR", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
            "L": ("book", "variants", "gate"), "s": ("reports",)}
 
 
@@ -1351,7 +1353,8 @@ class Screen:
         nm = "+ " + nm if cur.get("own") else nm
         nm = "♥ " + nm if cur["name"] in self.favs else nm
         self.put(gy - 1, x + 2, f"{nm}: ", P(P.c("variant"), bold=True))
-        self.put(gy - 1, x + 4 + len(nm), (cur.get("desc") or "")[:w - 8 - len(nm)], P(WHITE))
+        desc = (cur.get("desc") or "") + (f" · started over {cur['since']}" if cur.get("since") else "")
+        self.put(gy - 1, x + 4 + len(nm), desc[:w - 8 - len(nm)], P(WHITE))
         curve = cur.get("curve") or []
         gw = w - 2 - 11
         if len(curve) >= 2:
@@ -1376,7 +1379,7 @@ class Screen:
         elif cur.get("stopped"):
             tip, col = f"{name} is past its daily loss limit: no new entries until midnight", YELLOW
         elif cur.get("cash") is not None and cur["cash"] < (cur.get("rule") or {}).get("band_lo", 0) and not cur.get("open"):
-            tip, col = f"{name} has {money(cur['cash'])} left: it buys nothing · e, a new paper start, s makes a fresh one", YELLOW
+            tip, col = f"{name} has {money(cur['cash'])} left: it buys nothing · R starts it over", YELLOW
         elif live:
             tip, col = f"L live trades {name}" + (" · selected" if sel_ else ""), RED
         elif sel_:
@@ -1412,6 +1415,31 @@ class Screen:
             self.favs = self.favs + [cur["name"]]
             self.say(f"♥ {name} is a favorite: it stays at the top of the list")
         self.save_prefs(); self.apply_selected()
+
+    def reset_ask(self) -> None:
+        """R: the highlighted variant starts over with an empty record; the one so far is kept as an earlier run."""
+        cur = self.vrow(self.var_sel)
+        if cur is None:
+            self.say("no variants from the engine yet"); return
+        if self.older_engine():
+            return
+        key, name = cur["name"], self.vn(cur["name"])
+        if self.armed() and key == self.live_variant():
+            self.say(f"{name} is what live trades: turn live off or move it first (L)"); return
+        if not cur.get("entries") and not cur.get("open"):
+            self.say(f"{name} has no record yet: nothing to start over"); return
+        start = (cur.get("rule") or {}).get("paper_capital")
+        n, op = cur.get("entries", 0), cur.get("open", 0)
+
+        def go() -> None:
+            if self.vrow(key) is None:
+                self.say(f"{name} is gone"); return
+            self.send(op="reset", variant=key)
+        self.confirm(f"start {name} over", [
+            f"Start {name} over? Its record so far ({n} entr{'y' if n == 1 else 'ies'}, {money(cur.get('pnl', 0.0), True)}) is set aside:",
+            "tern report keeps it as an earlier run." + (f" Its {op} open one{'' if op == 1 else 's'} settle{'s' if op == 1 else ''} there." if op else ""),
+            f"It starts again from {money(start)} with an empty record, and its gate counts from zero."],
+            go, "starts it over", f"{name} kept as it is", RED)
 
     # ---- the variants: e, D, space, r
     def variant_key(self, ch: int) -> None:
@@ -3058,6 +3086,8 @@ class Screen:
             self.rename_ask()
         elif ch == ord("f"):
             self.favorite()
+        elif ch == ord("R"):
+            self.reset_ask()
         elif 0 < ch < 128 and chr(ch) in BOX_KEYS:
             self.show_tab(BOXES[BOX_KEYS.index(chr(ch))])
         elif tab_key:

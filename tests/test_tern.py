@@ -2836,6 +2836,96 @@ class NoTwins(Rig, unittest.TestCase):
             self.assertEqual(k.shadow.own.rule("base-2")["band_lo"], 0.81)
 
 
+class StartOver(Rig, unittest.TestCase):
+    """R: a variant starts over with an empty record; the one so far is kept as an earlier run."""
+
+    def opened(self, k, v="base", i=2):
+        """An open entry of v's on another hour."""
+        e = f"KXBTCD-E{i}"
+        k.shadow.rows.append({"v": v, "ts": 1.0, "event": e, "close": 9e9, "ticker": f"{e}-T100", "side": "yes", "n": 5.0,
+                              "cost": 0.8, "fee": 0.07, "slot": 10, "pnl": None})
+        k.shadow.changes += 1                                                  # (as step() does)
+        return f"{e}-T100"
+
+    def test_the_record_moves_to_an_earlier_run_and_its_open_entries_settle_there(self):
+        from tern import reports, shadow
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._shadow(); k.shadow.settle({self.T: True})
+            t2 = self.opened(k)
+            [was] = k.shadow.summary(["base"])
+            self.assertEqual((was["entries"], was["open"]), (1, 1))
+            msg = k._command({"op": "reset", "variant": "base"})
+            self.assertIn("base starts over: its record so far is kept as its run to", msg)
+            [now] = k.shadow.summary(["base"])
+            self.assertEqual((now["entries"], now["open"], now["pnl"], now["hours"]), (0, 0, 0, 0))
+            self.assertEqual(k.shadow.cash("base", 1000.0), 1000.0)             # all its cash back
+            [run] = k.shadow.runs("base")
+            self.assertEqual(shadow.run_of(run)[0], "base")
+            k.shadow.settle({t2: False}); k.shadow.save()                       # the open one settles into the old run
+            self.assertEqual([(r["entries"], r["open"]) for r in k.shadow.summary([run])], [(2, 0)])
+            self.assertEqual(k.shadow.summary(["base"])[0]["entries"], 0)
+            again = self.desk(d)                                                # all of it kept across a restart
+            self.assertEqual((again.shadow.summary(["base"])[0]["entries"], again.shadow.runs("base")), (0, [run]))
+            st = self.status(again)
+            base = next(v for v in st["variants"] if v["name"] == "base")
+            self.assertEqual((base["entries"], base["runs"], base["since"]), (0, 1, shadow.run_of(run)[1]))
+            self.assertEqual(next(c for c in base["gate"]["checks"] if c["key"] == "entries")["have"], 0)
+            text = "\n".join(reports.desk(d))
+            self.assertIn("earlier runs (started over with R)", text)
+            self.assertIn(f"base to {shadow.run_of(run)[1]}", text)
+            self.assertNotIn("not in variants.json", text)
+            self.assertIn(run, {ln.get("to") for ln in again.slog.lines() if ln.get("key") == "reset"})
+
+    def test_nothing_to_start_over_live_and_twice_in_a_minute(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.assertIn("base has no record yet: nothing to start over", k._command({"op": "reset", "variant": "base"}))
+            self.assertIn("no variant", k._command({"op": "reset", "variant": "nope"}))
+            self.opened(k)
+            k.cfg.live.enabled = True; k.cfg.live.variant = "base"
+            self.assertIn("what live trades", k._command({"op": "reset", "variant": "base"}))
+            self.assertEqual(k.shadow.runs("base"), [])
+            k.cfg.live.enabled = False
+            k._command({"op": "reset", "variant": "base"}); self.opened(k, i=3)
+            k._command({"op": "reset", "variant": "base"})
+            a, b = k.shadow.runs("base")
+            self.assertTrue(b.startswith(a) and b.endswith("-2") or a.startswith(b), (a, b))   # one key each
+
+    def test_a_renamed_variant_takes_its_earlier_runs_along(self):
+        from tern import reports
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.new(k, name="mine", cap=3); self.opened(k, "mine")
+            k._command({"op": "reset", "variant": "mine"})
+            [run] = k.shadow.runs("mine")
+            k._command({"op": "rename", "variant": "mine", "name": "ours"})
+            self.assertEqual((k.shadow.runs("mine"), k.shadow.runs("ours")), ([], ["ours" + run[4:]]))
+            self.assertIn("ours to ", "\n".join(reports.desk(d)))
+
+    def test_r_on_the_screen_asks_then_sends(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.press("5"); scr.var_sel = "base"; self.press("R")
+            self.assertIn("nothing to start over", scr.flash)
+            self.assertIsNone(scr.modal)
+            self.opened(k); self.sync()
+            self.assertIn("Reset", self.text())
+            self.press("R")
+            self.assertEqual(scr.modal["title"], "start base over")
+            self.assertIn("Its 1 open one settles there.", self.text())
+            self.press("n"); self.assertEqual(self.cmds(), [])
+            self.press("R", "y"); [c] = self.run_cmds()
+            self.assertEqual((c["op"], c["variant"]), ("reset", "base"))
+            self.assertIn("started over", self.text())                          # under the list: when
+            self.press("3", "R"); self.assertEqual(self.cmds(), [])              # only on the variants
+
+    def test_the_web_screen_does_not_start_one_over(self):
+        from tern import web
+        self.assertIn("R", web.CONTROL_KEYS); self.assertNotIn("R", web.VIEW_KEYS)
+        self.assertEqual(web.ENGINE_OPS["reset"], ("variant",))
+
+
 class ScreenVariants(Rig, unittest.TestCase):
     """e, D and r, and the draft e opens, on a real engine's status."""
 
@@ -4548,7 +4638,7 @@ class Phone(Rig, unittest.TestCase):
             k, hub = self.hub(d)
             self.new(k, "base", "mine", cap=3); self.sync()
             got, sent = self.browse(hub, d, stub=True, control=True)
-            self.assertEqual(got["buttons"], ["on", "edit", "rename", "delete", "live"])
+            self.assertEqual(got["buttons"], ["on", "edit", "rename", "reset", "delete", "live"])
             self.assertEqual(got["on"][0], "turn mine off")
             self.assertIn("Turn mine off? No new entries; its open ones settle.", got["on"][1])
             self.assertEqual(got["said"], "the engine says 1")                       # /act's say, then the engine's answer
@@ -4581,7 +4671,7 @@ class Phone(Rig, unittest.TestCase):
             self.assertEqual(got["rename"], "rename mine")
             self.assertEqual(got["log"], [[{"op": "rename", "variant": "mine", "name": "ours"}, False]])
             self.assertEqual(got["moved"], "#/variant/ours")
-            self.assertEqual(got["buttons"], ["on", "edit", "rename", "delete", "live"])     # its own, under its own name
+            self.assertEqual(got["buttons"], ["on", "edit", "rename", "reset", "delete", "live"])     # its own, under its own name
             self.assertIn("1 change, not saved", got["draft"])
 
     CUTS = """

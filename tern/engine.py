@@ -926,6 +926,8 @@ class Desk:
             return self._live_command(c)
         if op == "variant_new":
             return self._variant_new(c)
+        if op == "reset":
+            return self._reset(c.get("variant"))
         if op in ("variant_delete", "variant_on"):
             name = c.get("variant")
             if not shadowmod.known(name, self.shadow.own):
@@ -1050,6 +1052,22 @@ class Desk:
         self.slog.append("variant", name, None, bump=False)
         return f"{title} deleted" + (": its record stays (tern report)" if used else "")
 
+    def _reset(self, name) -> str:
+        """R: a variant starts over with an empty record. The one so far is kept as an earlier run (tern report)."""
+        sh = self.shadow
+        if not shadowmod.known(name, sh.own):
+            return f"no variant {name!r}"
+        title = self.vname(name)
+        if self._armed_with(name):
+            return f"{title} is what live trades: turn live off or move it first (L)"
+        key = sh.start_over(name, time.time())
+        if key is None:
+            return f"{title} has no record yet: nothing to start over"
+        sh.changes += 1
+        sh.own.changes += 1
+        self.slog.append("reset", name, key, bump=False)
+        return f"{title} starts over: its record so far is kept as its run to {shadowmod.run_of(key)[1]} (tern report)"
+
     def _variant_on(self, name: str, on: bool) -> str:
         """space: off takes no new entries (open ones still settle) and the hours while off don't count."""
         own = self.shadow.own
@@ -1075,6 +1093,8 @@ class Desk:
                     return f"{now} keeps its name"
                 sh.rekey(v, key)                 # the settled file first: if that fails, nothing has moved
                 self.slog.rekey(v, key)
+                for run in sh.runs(v):           # and its earlier runs (R) go with it
+                    sh.rekey(run, key + run[len(v):]); self.slog.rekey(run, key + run[len(v):])
                 own.rename(v, now, key)
                 sh.changes += 1
                 if self.cfg.live.variant == v:
@@ -1098,6 +1118,9 @@ class Desk:
         out = {"desc": shadowmod.desc_of(name, own), "rule": shadowmod.rule_of(name, cfg, own), "own": name in own.all, "on": name not in own.off,
                "cash": round(shadow.cash(name, shadowmod.start_of(name, cfg, own)), 2),
                "paper_limits": own.paper_limits(name), "stopped": shadow.stopped(name, time.time())}
+        runs = shadow.runs(name)
+        if runs:                                 # started over (R): when last, and how many runs before this one
+            out.update(since=shadowmod.run_of(runs[-1])[1], runs=len(runs))
         if out["own"]:
             out.update(title=own.title(name), parent=own.all[name]["from"], by=own.by.get(name, ""))
         return out

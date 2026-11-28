@@ -134,6 +134,7 @@ final class Act {
         switch (op) {
             case "live": t = on ? "live on" + (v == null ? "" : ", trading " + v) : "live off"; break;
             case "variant_on": t = (on ? "turn on " : "turn off ") + (v == null ? "a variant" : v); break;
+            case "reset": t = "start " + (v == null ? "a variant" : v) + " over"; break;
             case "set": t = "set " + shown(c.get("key")) + " to " + shown(c.get("value")); break;
             default: t = op.replace('_', ' ') + (v == null ? "" : " " + v);
         }

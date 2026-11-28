@@ -410,7 +410,7 @@
     },
     variant(d, x) {
       if (x.none) return [back("variants", "variants"), none(x.none[0].toUpperCase() + x.none.slice(1) + ".")];
-      return [back("variants", "variants"), title(x.title, ...tags(x)), x.desc && !x.own && el("p.quiet", {}, x.desc), el("div.price", { cls: x.role }, x.pnl),
+      return [back("variants", "variants"), title(x.title, ...tags(x)), x.desc && !x.own && el("p.quiet", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
         chart("variant", "tall", plus(x.curve, `P&L over its last ${x.points} hours`), `P&L ${x.pnl}`), stats(x.stats.slice(1)),
         x.selected ? el("div.act.off", {}, "selected: the book and gate show it") : el("button.act", { "data-set": "variant", "data-v": x.name }, "Select " + x.title),
         el("p.quiet.small", { style: { "margin-top": "8px" } }, "Selecting changes what you see here, nothing that trades."), controls() && controls().variant(x),
@@ -482,7 +482,7 @@
   // only through controls(). A command is signed on the phone (a fingerprint for live), then sent to /act as it came.
   const CONTROLS = (() => {
     const NAME_MAX = 12;                                    // a variant's name (variants.NAME_MAX)
-    const ENGINE = new Set(["live", "variant_new", "rename", "variant_delete", "variant_on", "set"]);     // what the engine answers
+    const ENGINE = new Set(["live", "variant_new", "rename", "variant_delete", "variant_on", "reset", "set"]);     // what the engine answers
     const waiting = new Map(), heard = new Map(), drafts = new Map();       // asked to be signed; sent, until the engine answers; a variant's draft
     let asked = null, signs = 0, sheet = null;
     const typedLive = t => t.trim().toLowerCase() === "live";
@@ -660,6 +660,15 @@
       ask({ title: `delete ${name}`, color: "dn", lines: [`Delete ${name}? It stops running. ${kept}`], does: "deletes it", kept: "kept",
         yes: () => act({ op: "variant_delete", variant }, false, t => { if (/ deleted/.test(t) && route().page === "variant") location.hash = "#/variants"; }) });
     }
+    function reset(x) {
+      const name = x.title, variant = x.name, n = x.entries, op = x.open;
+      if (x.live) { say(`${name} is what live trades: turn live off or move it first`); return; }
+      if (!n && !op) { say(`${name} has no record yet: nothing to start over`); return; }
+      ask({ title: `start ${name} over`, color: "dn", does: "starts it over", kept: `${name} kept as it is`, yes: () => act({ op: "reset", variant }),
+        lines: [`Start ${name} over? Its record so far (${n} entr${n === 1 ? "y" : "ies"}, ${x.pnl}) is set aside: tern report keeps it as an earlier run.` +
+          (op ? ` Its ${op} open one${op === 1 ? "" : "s"} settle${op === 1 ? "s" : ""} there.` : ""),
+          `It starts again from ${x.start} with an empty record, and its gate counts from zero.`] });
+    }
     function live(x) {
       const { kind, lines } = x.live_ask, variant = x.name, move = kind === "move";
       if (kind === "off") { ask({ title: "live off", lines, does: "turns it off", kept: "live kept on", yes: () => act({ op: "live", on: false }) }); return; }
@@ -743,7 +752,7 @@
     // a tap on one of them, in the page or in the question
     function press(b) {
       const x = data, v = b.dataset.v, row = () => (x.groups ? x.groups.flatMap(z => z.rows) : x.rows || []).find(r => r.key === v);
-      const DO = { on: turn, rename, delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
+      const DO = { on: turn, rename, reset, delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
         save: () => act({ op: "report_save", report: x.id }), change: () => row() && change(row()), rule: () => row() && setRule(x, row()), nudge: () => nudge(b), chip: () => chip(b) };
       if (DO[b.dataset.do] && (asked ? b.closest("#sheet") : !b.closest("#sheet"))) DO[b.dataset.do](x);
     }
@@ -756,7 +765,7 @@
     const tool = (what, text, cls) => el("button.act", { "data-do": what, cls }, text);
     return {
       hear, follow,
-      variant: x => [el("div.tools", {}, tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"),
+      variant: x => [el("div.tools", {}, tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("reset", "start over"),
           x.own ? tool("delete", "delete") : el("div.act.off", {}, "built in")),
         tool("live", x.live_ask.kind === "off" ? "live off" : x.live_ask.kind === "move" ? "move live here" : "go live", "red")],
       report: x => x.id.startsWith("saved:") ? null : tool("save", "save this report"),

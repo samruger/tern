@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import time
 from collections import deque
 
@@ -182,6 +183,18 @@ def event_of(ticker: str) -> str:
     return ticker.rsplit("-", 1)[0]
 
 
+RUN = "~"          # an earlier run's key: the variant's, this, and when it was started over (R): base~20261128-1703
+
+
+def run_of(key: str) -> tuple[str, str] | None:
+    """(the variant, when it was started over as "11-28 17:03") of an earlier run's key; None for any other key."""
+    name, sep, when = key.partition(RUN)
+    if not sep or not name:
+        return None
+    m = re.fullmatch(r"\d{4}(\d\d)(\d\d)-(\d\d)(\d\d)(?:-\d+)?", when)
+    return name, (f"{m[1]}-{m[2]} {m[3]}:{m[4]}" if m else when)
+
+
 class Shadow:
     def __init__(self, runtime: str, fee_rate: float = 0.07):
         self.open_path = os.path.join(runtime, "shadow.json")
@@ -299,6 +312,31 @@ class Shadow:
 
     def _fee(self, n: float, p: float) -> float:
         return taker_fee(n, p, self.rate)
+
+    def keys(self) -> set[str]:
+        """Every key with a record, settled or open."""
+        return set(self.agg) | {r["v"] for r in self.rows if isinstance(r.get("v"), str)}
+
+    def runs(self, name: str | None = None) -> list[str]:
+        """The earlier runs' keys (of one variant, or all), oldest first. (The status asks for every variant each second:
+        worked out again only when the records have changed.)"""
+        if getattr(self, "_runs", (None,))[0] != self.changes:
+            every = sorted((k for k in self.keys() if run_of(k)), key=lambda k: (k.split(RUN)[0], k.split(RUN, 1)[1]))
+            self._runs = (self.changes, every)
+        return [k for k in self._runs[1] if name is None or run_of(k)[0] == name]
+
+    def start_over(self, name: str, now: float) -> str | None:
+        """R: the variant's record so far, settled and open, moves to an earlier run's key, so it starts again with an
+        empty one: cash back to its paper start, the gate from zero. Its open entries settle into that earlier run.
+        Returns the run's key, or None when it has no record to set aside."""
+        if not self.bought(name):
+            return None
+        stamp = time.strftime("%Y%m%d-%H%M", time.localtime(now))
+        key, i, have = f"{name}{RUN}{stamp}", 2, self.keys()
+        while key in have:
+            key, i = f"{name}{RUN}{stamp}-{i}", i + 1
+        self.rekey(name, key)
+        return key
 
     def order(self) -> list[str]:
         """The variants there are: the built-in ones, then your own, oldest first (those turned off too)."""

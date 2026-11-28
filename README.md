@@ -131,10 +131,13 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
   `config.json`, the settings log, `tern report` and the variants made from it, so the old name is left nowhere, and a
   copy made from it later is called after the new name. A built-in one only looks renamed (empty gives its own name
   back): its record, the gate, `config.json` and `tern report` keep its own name.
+- **`R` starts one over** (it asks `y`), built in or your own: same name and settings, an empty record, its cash back
+  to its paper start and its gate counting from zero. The record so far is set aside, not deleted: `tern report` lists
+  it under "earlier runs" (`base to 11-28 17:03`), its open entries settle into it, and a rename takes it along. The
+  variant live trades can't be started over until live is off or moved. The phone's variant page has `start over`.
 - **No two variants are alike.** A draft with the same settings as a variant in the list (built in or yours, on or
   off) says `same as band80` and `s` won't save it; the engine refuses one from the phone too. Slots and coins in
-  another order count as the same. A deleted variant's settings are free again. To start one over with an empty record,
-  give it something of its own, such as a new paper start.
+  another order count as the same. A deleted variant's settings are free again. To start one over, use `R`.
 
 Built-in variants take
 their size and paper start from `config.json`. No variant buys more than the cash it has left: its paper start, plus
@@ -262,6 +265,7 @@ Requests are signed (Ed25519 or RSA-PSS) in pure Python, checked against openssl
 | variants | `f` | favorite: keep the highlighted one at the top of the list |
 | variants | `space` | turn the highlighted one on / off (asks `y`) |
 | variants | `D` `r` | delete / rename it |
+| variants | `R` | start it over: an empty record, the old one kept as an earlier run (asks `y`) |
 | reports | `s` | save the one shown |
 | settings | `←→` `enter` | step / type a value |
 | themes | `↑↓` `←→` | pick one |
@@ -340,7 +344,7 @@ themes, `↑↓ ←→`, the wheel and clicks (see Mouse). Phones get pages of t
 
 <img width="1364" height="668" alt="The spot box in a browser" src="docs/screenshots/16-web-screen.png" />
 
-In a browser it is view only, even signed in. `q`, `P`, `L`, `r`, `D`, `space` and `e` do nothing there, and their
+In a browser it is view only, even signed in. `q`, `P`, `L`, `r`, `R`, `D`, `space` and `e` do nothing there, and their
 hints are not drawn. The settings box shows the settings but changes only what that browser's log box shows.
 The web screen writes no command files and never touches the terminal's `dash.json` or `view.json`: each browser keeps its own settings. It writes `view-web.json` (in the same tmpfs folder)
 with the coins and strikes its viewers have up, so the engine sends those strikes' contract history
@@ -518,6 +522,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-28 | **`R` starts a variant over:** same settings, an empty record and the gate from zero; the record so far is kept as an earlier run in `tern report`. On the phone's variant page too. |
 | 2026-11-28 | **No duplicate variants:** a new variant can't have the same settings as one already in the list; the draft says which one it matches. `e` then `s` with nothing changed no longer makes a copy. |
 | 2026-11-28 | **Favorite variants:** `f` in the variants box marks the highlighted one with a ♥, and favorites stay at the top of the list. |
 | 2026-11-26 | **The spot chart holds still:** its columns sit on fixed clock times, so what has passed stays as it was and the chart steps left one column at a time, and its price range is round numbers that widen the moment spot leaves them and shrink only when it fills a third of them. On the screen and the phone pages. |

@@ -46,9 +46,9 @@ VIEW_KEYS = set("1234567890hjktTcCVef") | {"Enter", "Escape", "Home", "End", "Ar
                                        "Tab", "BackTab"}
 CONTROL_KEYS = {"q": "quit", "Q": "quit", "P": "engine pause/start", "s": "saving a report", "L": "live",
                 "r": "renaming", " ": "turning a variant on or off",
-                "D": "deleting"}
+                "D": "deleting", "R": "starting a variant over"}
 # border hints whose key changes something: not drawn on the web (⏎ selects a variant: it only views)
-CONTROL_HINTS = {"r", "L", "P", "q", "space", "D"}
+CONTROL_HINTS = {"r", "R", "L", "P", "q", "space", "D"}
 
 SESSION_IDLE = 120.0     # seconds without a request before a browser tab's screen is dropped
 VIEW_REFRESH = 10.0      # view-web.json is rewritten at least this often while anyone watches
@@ -251,7 +251,7 @@ class WebScreen(dash.Screen):
 
 # the engine ops an app may send, and the fields each keeps (what the screen sends for it)
 ENGINE_OPS = {"live": ("on", "variant"), "variant_new": ("from", "name", "rule"), "rename": ("variant", "name"),
-              "variant_delete": ("variant",), "variant_on": ("variant", "on"), "set": ("key", "value")}
+              "variant_delete": ("variant",), "variant_on": ("variant", "on"), "reset": ("variant",), "set": ("key", "value")}
 RESULT_KEEP = 60.0
 
 

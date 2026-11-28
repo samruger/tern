@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from . import config as cfgmod
 from . import names as namesmod
-from .shadow import DESC, ORDER, RETIRED, Shadow, desc_of, table
+from .shadow import DESC, ORDER, RETIRED, Shadow, desc_of, run_of, table
 from .variants import describe
 
 SAVED = re.compile(r"^report-([^/\0]+)\.txt$")       # a saved report's file name in the runtime folder
@@ -36,8 +36,10 @@ def desk(runtime: str) -> list[str]:
     sh = Shadow(runtime)
     cfg = _config(runtime)
     live = cfg.live.variant if cfg.live.enabled else None
-    lost = sorted(sh.own.used() - set(shadow_names(sh)))      # records of variants variants.json no longer has
-    w = max(len(n) for n in shadow_names(sh) + lost)
+    runs = sh.runs()
+    lost = sorted(sh.own.used() - set(shadow_names(sh)) - set(runs))   # records of variants variants.json no longer has
+    shown = {k: "{} to {}".format(*run_of(k)) for k in runs}
+    w = max(len(n) for n in shadow_names(sh) + lost + list(shown.values()))
     out = table(sh.summary(), w)
     own = {n: (f"({sh.own.title(n)}) " if sh.own.title(n) != n else "") + desc_of(n, sh.own) for n in sh.own.active()}
     out += [""] + [f"{n}: {d}" + (" · off" if n in sh.own.off else "") + ("  ← live" if n == live else "") for n, d in {**DESC, **own}.items()]
@@ -46,6 +48,9 @@ def desk(runtime: str) -> list[str]:
         out += ["", "deleted, kept for the record:"] + table(gone, w)[1:]
     if lost:
         out += ["", "not in variants.json any more, kept for the record:"] + table(sh.summary(lost), w)[1:]
+    if runs:                                 # R: a variant's record from before it started over
+        out += ["", "earlier runs (started over with R), kept for the record:"] + \
+            table([{**r, "name": shown[r["name"]]} for r in sh.summary(runs)], w)[1:]
     old = [r for r in sh.summary(list(RETIRED)) if r["entries"]]
     if old:
         out += ["", "retired, kept for the record:"] + table(old, w)[1:] + [f"{n}: {d}" for n, d in RETIRED.items()]
@@ -73,7 +78,7 @@ def _periods(sh, lines: list[dict], sv_now: int) -> list[str]:
                                               f" → {namesmod.show(ln['key'], ln.get('to'))}")
             elif ln.get("key") == "note":            # a change of tern's own that makes records differently from here
                 why.setdefault(sv, []).append(str(ln.get("to")))
-    versions = sorted({v for n in shadow_names(sh) for v in sh.versions(n)} | {sv_now})
+    versions = sorted({v for n in shadow_names(sh) + sh.runs() for v in sh.versions(n)} | {sv_now})
     out = []
     for sv in versions:
         later = [starts[v] for v in starts if v > sv]
@@ -83,9 +88,9 @@ def _periods(sh, lines: list[dict], sv_now: int) -> list[str]:
         head = f"settings {sv}" + (f", {when}" if when else "") + (": " + ", ".join(why[sv]) if why.get(sv) else
                                                                      (": as created" if made else ": the settings in use when logging began")
                                                                      if sv == 1 else "")
-        rows = [r for r in sh.summary(sh.order() + sh.own.deleted(), sv=sv) if r["entries"] or r["open"]]
+        rows = [r for r in sh.summary(sh.order() + sh.own.deleted() + sh.runs(), sv=sv) if r["entries"] or r["open"]]
         out += ["", head] + (["  " + l for l in table(rows)] if rows else ["  no entries yet"])
-    rows = [r for r in sh.summary(sh.order() + sh.own.deleted()) if r["entries"] or r["open"]]
+    rows = [r for r in sh.summary(sh.order() + sh.own.deleted() + sh.runs()) if r["entries"] or r["open"]]
     if len(versions) > 1 and rows:
         out += ["", "all settings together"] + ["  " + l for l in table(rows)]
     out += _own_lines(sh, rows)
