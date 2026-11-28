@@ -454,7 +454,8 @@ HELP_KEYS = [
                 ("", "band and gate show it"),
                 ("e", "edit the highlighted one's settings: s saves"),
                 ("", "them as a new variant, esc discards; that one"),
-                ("", "and its record stay as they are"),
+                ("", "and its record stay as they are; one with"),
+                ("", "another variant's settings can't be saved"),
                 ("f", "favorite: it stays at the top"),
                 ("space", "turn it on / off (asks y)"),
                 ("D", "delete it, if it is one you made"),
@@ -1375,7 +1376,7 @@ class Screen:
         elif cur.get("stopped"):
             tip, col = f"{name} is past its daily loss limit: no new entries until midnight", YELLOW
         elif cur.get("cash") is not None and cur["cash"] < (cur.get("rule") or {}).get("band_lo", 0) and not cur.get("open"):
-            tip, col = f"{name} has {money(cur['cash'])} left: it buys nothing · e, s makes a fresh one", YELLOW
+            tip, col = f"{name} has {money(cur['cash'])} left: it buys nothing · e, a new paper start, s makes a fresh one", YELLOW
         elif live:
             tip, col = f"L live trades {name}" + (" · selected" if sel_ else ""), RED
         elif sel_:
@@ -1521,12 +1522,24 @@ class Screen:
         return [f"{r.label}  {self.set_fmt(r, self.rule_now(r.name))} → {self.set_fmt(r, self.draft[r.name])}"
                 for r in varmod.RULE_SETTINGS if r.name in self.draft]
 
+    def draft_twin(self) -> str | None:
+        """The listed variant that already has the draft's settings (the one it came from, with no changes), if any."""
+        start = (self.vrow(self.edit_var) or {}).get("rule")
+        if not start:
+            return None
+        rules = {v["name"]: v["rule"] for v in self.raw.get("variants") or [] if v.get("rule")}
+        return varmod.twin({**start, **self.draft}, rules)
+
     def save_draft(self) -> None:
         """s in a variant's box: asks for a name, then the draft becomes a new variant."""
         if self.var_new:
             self.say("the last save has not been answered yet"); return
         if self.older_engine():
             return
+        same = self.draft_twin()
+        if same:                                     # no two variants alike: the engine would refuse it too
+            self.say(f"{self.vn(same)} already has these settings: change one first" if same == self.edit_var else
+                     f"not saved: {self.vn(same)} already has these settings"); return
         self.modal = {"type": "vname", "title": "save as a new variant", "color": CYAN, "buf": "", "max": varmod.NAME_MAX,
                       "cmd": {"op": "variant_new", "from": self.edit_var, "rule": dict(self.draft)},
                       "lines": [f"A new variant: {self.vn(self.edit_var)} with",
@@ -2682,8 +2695,10 @@ class Screen:
             return []
         n = len(self.draft)
         own = (self.vrow(self.edit_var) or {}).get("own")
+        same = self.draft_twin() if n else None
         return [("  " + self.vn(self.edit_var), P(P.c("variant"), bold=True)), ("  built in" if not own else "", P(P.grey)),
-                (f"  {n} change{'s' if n > 1 else ''}, not saved" if n else "", P(YELLOW))]
+                (f"  {n} change{'s' if n > 1 else ''}, not saved" if n else "", P(YELLOW)),
+                (f"  same as {self.vn(same)}" if same else "", P(RED, bold=True))]
 
     def set_choices(self, row) -> list:
         if row.kind == "coins":

@@ -1015,6 +1015,10 @@ class Desk:
         rule = shadowmod.rule_of(parent, self.cfg, sh.own)
         try:
             changes = varmod.checked(c.get("rule") or {}, rule)
+            same = varmod.twin({**rule, **changes}, self.rules())
+            if same:
+                raise ValueError(f"{self.vname(same)} already has these settings" +
+                                 (": change one first" if same == parent else ""))
             key = sh.own.add({**rule, **changes}, c.get("name") or "", parent, self.names.shown(), called=self.vname(parent))
         except ValueError as ex:
             return f"no new variant: {ex}"
@@ -1027,6 +1031,11 @@ class Desk:
                 self.slog.append("rule." + f, rule[f], v, bump=False)
                 what.append(f"{varmod.RULE[f].label} {namesmod.show('rule.' + f, rule[f])} → {namesmod.show('rule.' + f, v)}")
         return f"new variant {sh.own.title(key)}, from {self.vname(parent)}: {', '.join(what) or 'the same settings'}"
+
+    def rules(self) -> dict:
+        """Every listed variant's rule (built in and your own, on or off; not the deleted): no new one may be the same."""
+        own = self.shadow.own
+        return {n: shadowmod.rule_of(n, self.cfg, own) for n in [*shadowmod.ORDER, *own.active()]}
 
     def _variant_delete(self, name: str) -> str:
         """D: one of your own stops running. Its entries stay on file."""

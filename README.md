@@ -131,7 +131,10 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
   `config.json`, the settings log, `tern report` and the variants made from it, so the old name is left nowhere, and a
   copy made from it later is called after the new name. A built-in one only looks renamed (empty gives its own name
   back): its record, the gate, `config.json` and `tern report` keep its own name.
-- **To start one over**, press `e` and `s`: the same settings, an empty record.
+- **No two variants are alike.** A draft with the same settings as a variant in the list (built in or yours, on or
+  off) says `same as band80` and `s` won't save it; the engine refuses one from the phone too. Slots and coins in
+  another order count as the same. A deleted variant's settings are free again. To start one over with an empty record,
+  give it something of its own, such as a new paper start.
 
 Built-in variants take
 their size and paper start from `config.json`. No variant buys more than the cash it has left: its paper start, plus
@@ -515,6 +518,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-28 | **No duplicate variants:** a new variant can't have the same settings as one already in the list; the draft says which one it matches. `e` then `s` with nothing changed no longer makes a copy. |
 | 2026-11-28 | **Favorite variants:** `f` in the variants box marks the highlighted one with a ♥, and favorites stay at the top of the list. |
 | 2026-11-26 | **The spot chart holds still:** its columns sit on fixed clock times, so what has passed stays as it was and the chart steps left one column at a time, and its price range is round numbers that widen the moment spot leaves them and shrink only when it fills a third of them. On the screen and the phone pages. |
 | 2026-11-25 | **The paired Android app controls the desk** (app 1.1): everything the screen does, signed on the phone with a key in its secure hardware and your fingerprint, which live asks for every time. Pair a phone from the settings box (APP). The WEB rows are now `browsers` and `the app`, with separate switches. Browsers stay view only. |

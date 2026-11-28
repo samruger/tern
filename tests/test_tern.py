@@ -1313,8 +1313,11 @@ class Rig:
         return k
 
     def new(self, k, frm="base", name="", **rule):
-        """Save frm's settings with changes as a new variant (s in E's box)."""
-        return k._command({"op": "variant_new", "from": frm, "name": name, "rule": rule or {"cap": 6}})
+        """Save frm's settings with changes as a new variant (s in E's box). Without changes: cap 6, and from the second
+        one on a paper start of its own, as no two variants may have the same settings."""
+        n = len(k.shadow.own.all)
+        return k._command({"op": "variant_new", "from": frm, "name": name,
+                           "rule": rule or {"cap": 6, **({"paper_capital": 1000 + 100 * n} if n else {})}})
 
     def status(self, k):
         import json
@@ -2055,7 +2058,7 @@ class Tabs(Rig, unittest.TestCase):
             self.press("5", "e", "t")                                           # while editing a variant too
             self.assertNotEqual(scr.P.name, at); self.assertEqual((scr.overlay, self.cmds()), ("edit", []))
             at = scr.P.name
-            self.press("s", "t"); self.assertEqual((scr.modal["buf"], scr.P.name), ("t", at))   # not while typing a name
+            self.press(self.curses.KEY_RIGHT, "s", "t"); self.assertEqual((scr.modal["buf"], scr.P.name), ("t", at))   # not while typing a name
             self.press(27, 27, "9", 10, "t"); self.assertEqual(scr.P.name, at)  # or a value
             self.press(27, "6"); self.assertIn(f"─theme {scr.P.name}─", self.rows()[1])
 
@@ -2567,9 +2570,9 @@ class OwnVariants(Rig, unittest.TestCase):
     def test_caps_are_the_rules_own(self):
         with tempfile.TemporaryDirectory() as d:
             k = self.desk(d)
-            self.new(k, cap=1, max_vol=7.6)
+            self.new(k, cap=1, max_vol=7.5)
             S = k._strat("base-2", k.cfg.strategy, k.shadow.own)
-            self.assertEqual((S["cap"], S["max_vol"]), (1, 7.6))
+            self.assertEqual((S["cap"], S["max_vol"]), (1, 7.5))
             self.new(k, "base-2", cap=0)
             self.assertEqual((k.shadow.own.rule("base-3")["cap"], k.shadow.own.rule("base-2")["cap"]), (None, 1))
 
@@ -2658,10 +2661,10 @@ class OwnVariants(Rig, unittest.TestCase):
         from tern import variants
         with tempfile.TemporaryDirectory() as d:
             k = self.desk(d)
-            for _ in range(variants.MAX_OWN):
-                k._command({"op": "variant_new", "from": "base", "rule": {"cap": 6}})
+            for i in range(variants.MAX_OWN):
+                k._command({"op": "variant_new", "from": "base", "rule": {"cap": 6, "paper_capital": 1000 + 100 * i}})
             self.assertEqual(len(k.shadow.own.active()), variants.MAX_OWN)
-            self.assertIn("at most", k._command({"op": "variant_new", "from": "base", "rule": {"cap": 6}}))
+            self.assertIn("at most", k._command({"op": "variant_new", "from": "base", "rule": {"cap": 5}}))
             self.assertIn("at most", self.new(k, band_lo=0.8))
 
     def test_the_gate_judges_the_new_variants_own_record(self):
@@ -2790,6 +2793,49 @@ class Favorites(Rig, unittest.TestCase):
         self.assertEqual(web.clean_prefs({"favorites": ["late", None, "late"]})["favorites"], ["late"])
 
 
+class NoTwins(Rig, unittest.TestCase):
+    """No two listed variants have the same settings: the engine refuses one, and the draft says so before s."""
+
+    def test_the_engine_refuses_a_twin_of_any_listed_variant(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.assertIn("base already has these settings: change one first", k._command({"op": "variant_new", "from": "base", "rule": {}}))
+            self.assertIn("no new variant: band80 already has", self.new(k, band_lo=0.80, band_hi=0.90))   # built in
+            self.assertIn("no new variant: calm already has", self.new(k, max_vol=7.6))
+            self.assertIn("new variant mine", self.new(k, name="mine", cap=3))
+            self.assertIn("no new variant: mine already has", self.new(k, "band80", band_lo=0.75, band_hi=0.95, cap=3))   # another way there
+            k._command({"op": "rename", "variant": "mine", "name": "ours"})
+            self.assertIn("ours already has", self.new(k, cap=3))            # by the name it has now
+            k._command({"op": "variant_on", "variant": "ours", "on": False})
+            self.assertIn("ours already has", self.new(k, cap=3))            # off still counts
+            k._command({"op": "variant_delete", "variant": "ours"})
+            self.assertIn("new variant", self.new(k, name="again", cap=3))   # deleted: its settings are free
+            self.assertEqual(k.shadow.own.active(), ["again"])
+
+    def test_slots_and_coins_in_another_order_are_the_same(self):
+        from tern import variants
+        a = {"minutes": [25, 10], "series": ["KXETHD", "KXBTCD"], "contracts": 5}
+        b = {"minutes": [10, 25], "series": ["KXBTCD", "KXETHD"], "contracts": 5.0}
+        self.assertEqual(variants.twin(a, {"x": b}), "x")
+        self.assertIsNone(variants.twin(a, {"x": b}, but="x"))
+        self.assertIsNone(variants.twin({**a, "contracts": 6}, {"x": b}))
+
+    def test_the_draft_says_it_is_a_twin_and_s_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.open("base")
+            self.row("band_hi"); self.press(*"90", 10)
+            self.row("band_lo"); self.press(*"80", 10)
+            self.assertIn("2 changes, not saved  same as band80", self.text())
+            self.press("s")
+            self.assertEqual((scr.modal, self.cmds(), scr.overlay), (None, [], "edit"))   # the draft stays open
+            self.assertIn("not saved: band80 already has these settings", scr.flash)
+            self.press(self.curses.KEY_RIGHT)                                  # 81¢: a variant of its own
+            self.assertNotIn("same as", self.text())
+            self.press("s", 10); [c] = self.run_cmds()
+            self.assertEqual(k.shadow.own.rule("base-2")["band_lo"], 0.81)
+
+
 class ScreenVariants(Rig, unittest.TestCase):
     """e, D and r, and the draft e opens, on a real engine's status."""
 
@@ -2913,7 +2959,7 @@ class ScreenVariants(Rig, unittest.TestCase):
             self.assertIn("off → 1 *", self.text())
             self.press(self.curses.KEY_LEFT); self.assertEqual(scr.draft, {})
             self.row("max_vol")
-            self.press("7", ".", "6", 10); self.assertEqual(scr.draft, {"max_vol": 7.6})
+            self.press("7", ".", "5", 10); self.assertEqual(scr.draft, {"max_vol": 7.5})
             self.row("band_lo")
             self.press("9", "7", 10)                                           # over band high: refused on the screen
             self.assertIn("below 95", scr.flash)
@@ -2921,9 +2967,9 @@ class ScreenVariants(Rig, unittest.TestCase):
             for typed in ("0", "101"):
                 self.press(*typed, 10)
                 self.assertIn("must be 1 to 100", scr.flash)
-            self.assertEqual(scr.draft, {"max_vol": 7.6})
+            self.assertEqual(scr.draft, {"max_vol": 7.5})
             self.press("s", 10); self.run_cmds()
-            self.assertEqual(k.shadow.own.rule("base-2")["max_vol"], 7.6)
+            self.assertEqual(k.shadow.own.rule("base-2")["max_vol"], 7.5)
 
 
 class VariantReviewFixes(Rig, unittest.TestCase):
@@ -3044,7 +3090,7 @@ class VariantReviewFixes(Rig, unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cfgmod, "RUNTIME", d):
             k = self.desk(d)
             k._command({"op": "variant_new", "name": "twelve-chars", "from": "base", "rule": {"cap": 6}})
-            k._command({"op": "variant_new", "name": "x1", "from": "base", "rule": {"cap": 6}})
+            k._command({"op": "variant_new", "name": "x1", "from": "base", "rule": {"cap": 5}})
             k._shadow(); k.shadow.settle({self.T: True})
             k._command({"op": "variant_delete", "variant": "x1"})
             out = io.StringIO()
@@ -3196,7 +3242,7 @@ class VariantSettingsReview(Rig, unittest.TestCase):
                 fh.write(good[:40])
             k = self.desk(d)
             self.assertEqual(self.saved(d), {"mine": None})                    # nothing written from a guess
-            k._command({"op": "variant_new", "name": "n2", "from": "base", "rule": {"cap": 1}})
+            k._command({"op": "variant_new", "name": "n2", "from": "base", "rule": {"cap": 2}})
             self.assertEqual(self.saved(d), {"mine": None, "n2": 5.0})         # nor by another change
             with open(path, "w") as fh:
                 fh.write(good)
@@ -3475,15 +3521,15 @@ class OneList(Rig, unittest.TestCase):
                 self.assertEqual((self.cmds(), scr.modal, scr.overlay), ([], None, None), key)
             self.assertIn("unknown command", k._command({"op": "variant_restart", "variant": "base"}))
 
-    def test_e_then_s_is_a_fresh_copy(self):
+    def test_e_then_s_is_no_copy(self):
         with tempfile.TemporaryDirectory() as d:
             k, scr = self.setup(d)
             self.new(k, "base", "wide", band_lo=0.55, band_hi=0.65); k._shadow()
             self.open("wide"); self.press("s")
-            self.assertIn("the same settings", self.text())
-            self.press(10); [c] = self.run_cmds()
-            self.assertEqual((c["from"], c["rule"]), ("wide", {}))
-            self.assertEqual(k.shadow.own.rule("wide-2"), k.shadow.own.rule("wide"))
+            self.assertEqual((scr.modal, self.cmds()), (None, []))            # no two variants alike
+            self.assertIn("wide already has these settings: change one first", scr.flash)
+            self.row("paper_capital"); self.press(self.curses.KEY_RIGHT, "s", 10); [c] = self.run_cmds()
+            self.assertEqual((c["from"], c["rule"]), ("wide", {"paper_capital": 1100.0}))   # a new paper start is a fresh one
             self.assertEqual([r["open"] for r in k.shadow.summary(["wide", "wide-2"])], [1, 0])
 
 

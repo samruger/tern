@@ -2,7 +2,8 @@
 
 A variant here is everything about how it trades: band, slots, spread, coins, the two optional caps, contracts a
 strike, most an hour, its limits (most at risk, largest order, daily loss) and its paper start. shadow.TABLE's variants
-are built in and take theirs from config.json. No variant ever changes once it is saved: e on the screen opens one as a
+are built in and take theirs from config.json. No two listed variants have the same settings (twin), and no variant
+ever changes once it is saved: e on the screen opens one as a
 draft, and saving that draft makes a new variant with an empty record (engine._variant_new), so a record is always one
 rule's.
 
@@ -112,6 +113,24 @@ def checked(changes, rule: dict) -> dict:
         return {f: check(f, v, ends) for f, v in changes.items()}
     except TypeError:                            # the other end of the band is not a number
         raise ValueError("the band must be two numbers") from None
+
+
+def settings_of(rule: dict) -> tuple:
+    """A rule's settings as one value, for telling whether two variants would trade alike: slots and coins in any order,
+    5 and 5.0 the same."""
+    def one(v):
+        if isinstance(v, list):
+            return tuple(sorted(v, key=str))
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return round(float(v), 6)
+        return v
+    return tuple(one(rule.get(f)) for f in FIELDS)
+
+
+def twin(rule: dict, rules: dict, but: str = "") -> str | None:
+    """The first of rules (name -> rule) with the same settings as rule, but the one named `but`; None when none has."""
+    mine = settings_of(rule)
+    return next((n for n, r in rules.items() if n != but and settings_of(r) == mine), None)
 
 
 def as_rule(params: tuple, contracts: float, max_hour_cost: float, limits: tuple, paper_capital: float) -> dict:
