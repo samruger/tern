@@ -405,13 +405,13 @@
       if (sort === "today") list.sort((a, b) => b.today - a.today);
       return [title("variants", el("small", {}, `${x.rows.length}`)), pick("sort", [["list", "as listed"], ["pnl", "by P&L"], ["today", "by today"]], sort),
         x.rows.length ? rows(...list.map(v => el("a.row", { "data-k": v.name, href: "#/variant/" + encodeURIComponent(v.name) },
-          el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title)), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
+          el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥")), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
           spark("s-" + v.name, v.curve),
           el("div.num", { style: { "min-width": "8em" } }, el("b", { cls: v.role }, v.pnl), el("div.sub", { cls: v.today ? role(v.today) : "" }, "today " + usd(v.today, true)))))) : none("Waiting for the engine.")];
     },
     variant(d, x) {
       if (x.none) return [back("variants", "variants"), none(x.none[0].toUpperCase() + x.none.slice(1) + ".")];
-      return [back("variants", "variants"), title(x.title, ...tags(x)), x.desc && !x.own && el("p.quiet", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
+      return [back("variants", "variants"), title(x.title, x.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥"), ...tags(x)), x.desc && !x.own && el("p.quiet", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
         chart("variant", "tall", plus(x.curve, `P&L over its last ${x.points} hours`), `P&L ${x.pnl}`), stats(x.stats.slice(1)),
         x.selected ? el("div.act.off", {}, "selected: the book and gate show it") : el("button.act", { "data-set": "variant", "data-v": x.name }, "Select " + x.title),
         el("p.quiet.small", { style: { "margin-top": "8px" } }, "Selecting changes what you see here, nothing that trades."), controls() && controls().variant(x),
@@ -765,7 +765,7 @@
 
     const tool = (what, text, cls) => el("button.act", { "data-do": what, cls }, text);
     return {
-      hear, follow,
+      hear, follow, busy: () => !!(asked || drafts.size || waiting.size),     // (nothing a reload would lose)
       variant: x => [el("div.tools", {}, tool("fav", x.fav ? "♥ favorite" : "♡ favorite", x.fav ? "fav" : ""), tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("reset", "start over"),
           x.own ? tool("delete", "delete") : el("div.act.off", {}, "built in")),
         tool("live", x.live_ask.kind === "off" ? "live off" : x.live_ask.kind === "move" ? "move live here" : "go live", "red")],
@@ -825,6 +825,7 @@
   // ------------------------------------------------------------ talking to tern web
   const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) { return null; } };
   let sid = null; try { sid = sessionStorage.getItem("tern-sid"); } catch (e) {}
+  let build = null;                                 // this page's version, as the desk said when it was loaded
   const prefs = () => { try { return JSON.parse(store("tern-prefs") || "null"); } catch (e) { return null; } };
   let data = null, shown = "", view = null, busy = false, again = null, fails = 0, lastAt = 0, sayT = 0, etag = null;
   const EVERY = { log: 3000, gate: 3000, reports: 4000, report: 3000, themes: 6000, variants: 2000, settings: 2000, edit: 2000, help: 6000 };
@@ -851,6 +852,8 @@
         store("tern-prefs", JSON.stringify(d.prefs));
         if (d.look) dress(d.look);
         fails = 0; lastAt = Date.now(); last = d;
+        build = build || d.build;
+        if (d.build && d.build !== build && !(controls() && controls().busy())) { location.reload(); return; }   // the desk has a newer page
         if (controls() && d.results) controls().hear(d.results);                      // the engine's answers to what this app sent
         if (controls() && d.renamed) controls().follow(d.renamed);                    // (a draft goes with its variant's new name)
         if (leaving) await leaving;

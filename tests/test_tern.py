@@ -2970,6 +2970,21 @@ class PhoneFavorites(Rig, unittest.TestCase):
                 with self.assertRaises(devices.Refused):
                     hub.act(phone, bad)
 
+    def test_the_list_and_the_page_show_the_heart_and_an_old_page_reloads(self):
+        import re
+        from tern import web, phone
+        with open(phone.PAGE) as fh:
+            page = fh.read()
+        lists = re.search(r"\n    variants\(d, x\) \{(.*?)\n    \},", page, re.S).group(1)
+        self.assertIn("v.fav &&", lists)                                         # the variants page's own list
+        one = re.search(r"\n    variant\(d, x\) \{(.*?)\n    \},", page, re.S).group(1)
+        self.assertIn("x.fav &&", one)
+        self.assertIn("location.reload()", page)
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            out = web.Hub(d).phone({"page": "variants"})
+            self.assertEqual(out["build"], web.page_build()); self.assertTrue(out["build"])
+
     def test_favorites_kept_in_dash_json_at_first_carry_over(self):
         import json
         from tern import dash

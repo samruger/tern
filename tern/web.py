@@ -252,6 +252,15 @@ ENGINE_OPS = {"live": ("on", "variant"), "variant_new": ("from", "name", "rule")
 RESULT_KEEP = 60.0
 
 
+def page_build() -> str:
+    """phone.html's version: when it changes, an open page (the app's too) loads it again."""
+    try:
+        st = os.stat(phone.PAGE)
+        return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+    except OSError:
+        return ""
+
+
 class Hub:
     """The browser tabs' screens, one shared parse of the status file, and view-web.json for the engine."""
 
@@ -435,7 +444,7 @@ class Hub:
             scr.prefs = scr.current_prefs()
         self.publish()
         extra = {"results": self.results_for(device_id)} if device_id else {}
-        return {"sid": sid, "prefs": scr.prefs, **out, **extra}
+        return {"sid": sid, "prefs": scr.prefs, "build": page_build(), **out, **extra}
 
 
 # ---------------------------------------------------------------- the page's look: foot's colors and font
