@@ -10,16 +10,18 @@
 <style>
   :root { --bg: #1a1b26; --fg: #a9b1d6; --text: #c0caf5; --grey: #737aa2; --key: #f7768e; --head: #7aa2f7; --fill: #24283b; --tab: #3b4261;
           --tabtext: #fff; --up: #9ece6a; --dn: #f7768e; --warn: #e0af68; --no: #bb9af7; --value: #c0caf5; --variant: #7dcfff; --page: #7aa2f7;
-          --line: color-mix(in srgb, var(--fg) 16%, var(--bg)); --bar: 56px; --safe: env(safe-area-inset-bottom, 0px); }
+          --line: color-mix(in srgb, var(--fg) 16%, var(--bg)); --bar: 56px; --safe: env(safe-area-inset-bottom, 0px);
+          --card: color-mix(in srgb, var(--text) 6%, var(--bg)); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html { background: var(--bg); -webkit-text-size-adjust: 100%; overscroll-behavior-x: none; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 ternmono, "JetBrains Mono", ui-monospace, Menlo, monospace;
-         font-variant-ligatures: none; overscroll-behavior: none contain; overflow-x: hidden; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, Roboto, "Segoe UI", -apple-system, sans-serif;
+         font-variant-numeric: tabular-nums; overscroll-behavior: none contain; overflow-x: hidden; }
+  code, .mono { font-family: ternmono, "JetBrains Mono", ui-monospace, monospace; }
   button, a { font: inherit; color: inherit; }
   button { background: none; border: 0; padding: 0; text-align: left; }
   button:focus-visible, a:focus-visible { outline: 2px solid var(--key); outline-offset: 2px; }
   main { padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(var(--bar) + var(--safe) + 24px); max-width: 640px; margin: 0 auto; min-height: 100dvh; }
-  h1 { margin: 0 0 14px; font-size: 22px; line-height: 1.2; font-weight: 700; color: var(--page); display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  h1 { margin: 0 0 14px; font-size: 26px; line-height: 1.2; font-weight: 800; letter-spacing: -.01em; color: var(--page); display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   h1 small { font-size: 14px; font-weight: 400; color: var(--grey); margin-left: auto; }
   h2 { margin: 26px 0 8px; font-size: 16px; font-weight: 700; color: var(--head); display: flex; justify-content: space-between; gap: 12px; }
   h2 span { color: var(--grey); font-weight: 400; font-size: 14px; }
@@ -30,8 +32,9 @@
   .num { text-align: right; white-space: nowrap; }
 
   /* one line of something, the whole of it to tap */
-  .rows { border-top: 1px solid var(--line); }
+  .rows { background: var(--card); border-radius: 16px; padding: 0 14px; }
   .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+  .row:last-child, .rung:last-child { border-bottom: 0; }
   .row > .grow { flex: 1; min-width: 0; } .row .sub { font-size: 14px; color: var(--grey); }
   button.row:active, a.row:active { background: var(--fill); }
   .trim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
@@ -39,7 +42,7 @@
   /* a choice of a few */
   .pick { display: flex; gap: 6px; margin: 0 0 14px; overflow-x: auto; scrollbar-width: none; }
   .pick::-webkit-scrollbar { display: none; }
-  .pick button { flex: 1 0 auto; min-height: 44px; padding: 0 12px; text-align: center; background: var(--fill); color: var(--text); border-radius: 6px; white-space: nowrap; }
+  .pick button { flex: 1 0 auto; min-height: 44px; padding: 0 12px; text-align: center; background: var(--fill); color: var(--text); border-radius: 10px; white-space: nowrap; }
   .pick button.on { background: var(--page); color: var(--bg); font-weight: 700; }
   .pick button span { display: block; font-size: 13px; line-height: 1.1; }
   .pick.coins button { padding: 6px 12px; line-height: 1.25; }
@@ -49,14 +52,14 @@
   .pick.mini button.on { color: var(--bg); }
   .pick.mini button::after { content: ""; position: absolute; inset: -8px -2px; }        /* small to see, not to hit */
 
-  .price { font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
+  .price { font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -.02em; }
   .line { display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; }
-  figure { margin: 10px 0 0; }
+  figure { margin: 10px 0 0; background: var(--card); border-radius: 16px; padding: 12px 10px 8px; }
   canvas { display: block; width: 100%; touch-action: pan-y; }
   canvas.tall { height: 220px; } canvas.mid { height: 150px; } canvas.spark { width: 76px; height: 30px; flex: none; }
 
-  dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin: 12px 0 0; }
-  dl div { padding: 7px 0 8px; border-bottom: 1px solid var(--line); min-width: 0; }
+  dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 0; }
+  dl div { padding: 10px 12px; background: var(--card); border-radius: 12px; min-width: 0; }
   dl.three { grid-template-columns: 1fr 1fr 1fr; }
   dt { color: var(--grey); font-size: 14px; line-height: 1.3; } dd { margin: 0; font-weight: 700; line-height: 1.35; }
 
@@ -65,9 +68,9 @@
   .slots { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
   .slots span { padding: 4px 9px; border-radius: 4px; background: var(--fill); color: var(--grey); font-size: 14px; }
   .slots .done { color: var(--up); } .slots .next { color: var(--bg); background: var(--warn); font-weight: 700; }
-  .tag { font-size: 13px; padding: 1px 6px; border-radius: 4px; background: var(--fill); color: var(--grey); white-space: nowrap; }
+  .tag { font-size: 13px; padding: 1px 8px; border-radius: 999px; background: var(--fill); color: var(--grey); white-space: nowrap; }
   .tag.live { background: var(--dn); color: var(--bg); font-weight: 700; } .tag.sel { background: var(--up); color: var(--bg); font-weight: 700; } .tag.pass { color: var(--up); }
-  .act { display: flex; align-items: center; justify-content: center; min-height: 50px; width: 100%; margin-top: 18px; border-radius: 6px; background: var(--tab); color: var(--tabtext); font-weight: 700; text-align: center; text-decoration: none; padding: 8px 14px; }
+  .act { display: flex; align-items: center; justify-content: center; min-height: 50px; width: 100%; margin-top: 18px; border-radius: 12px; background: var(--tab); color: var(--tabtext); font-weight: 700; text-align: center; text-decoration: none; padding: 8px 14px; }
   .act.off { background: var(--fill); color: var(--grey); font-weight: 400; }
 
   /* the ladder */
@@ -143,7 +146,18 @@
   #sheet input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 0 12px; width: 100%; margin-top: 10px; }
   #sheet input:focus, #sheet textarea:focus { outline: 2px solid var(--c); outline-offset: 0; }
   #sheet textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; min-height: 9em; padding: 10px 12px; width: 100%; margin-top: 10px; box-sizing: border-box; resize: vertical; }
-  p.about { margin: 6px 0 4px; color: var(--text); }
+  p.about { margin: 6px 0 8px; color: var(--text); background: var(--card); border-radius: 14px; padding: 12px 14px; }
+  /* every variant's day at a glance */
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
+  .tile { background: var(--card); border-radius: 14px; padding: 10px 12px; min-width: 0; }
+  .tile i { display: block; font-style: normal; font-size: 13px; color: var(--grey); }
+  .tile b { display: block; font-size: 19px; font-weight: 800; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card { background: var(--card); border-radius: 16px; padding: 12px 14px; margin-top: 10px; }
+  .bars { display: grid; gap: 7px; margin-top: 8px; }
+  .bars a { display: grid; grid-template-columns: minmax(4.5em, 7em) 1fr 5.6em; gap: 8px; align-items: center; font-size: 14px; text-decoration: none; }
+  .bars .t { position: relative; height: 12px; background: var(--fill); border-radius: 4px; }
+  .bars .t i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .bars .t s { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--grey); text-decoration: none; }
   .step { display: grid; grid-template-columns: 52px 1fr 52px; gap: 8px; margin: 12px 0 4px; }
   .step button { min-height: 48px; border-radius: 6px; background: var(--bg); color: var(--key); font-weight: 700; font-size: 22px; text-align: center; }
   #sheet .step input { margin: 0; text-align: center; font-weight: 700; }
@@ -309,6 +323,22 @@
   const go = (to, ...k) => el("a.row", { href: "#/" + to }, ...k);
   const pick = (what, list, on, cls) => el("div.pick", { cls }, list.map(([v, ...label]) => el("button", { cls: v === on ? "on" : "", "data-set": what, "data-v": v, "aria-pressed": String(v === on) }, label)));
   const coinPick = d => pick("series", d.coins.map(c => [c.series, c.coin, el("span", { cls: c.chg === null ? "quiet" : role(c.chg) }, c.chg === null ? "-" : (c.chg >= 0 ? "+" : "−") + Math.abs(c.chg * 100).toFixed(2) + "%")]), d.series, "coins");
+  // today over every variant: tiles, and the best and worst of the day as bars from $0 (green up, red down)
+  function fleet(f, bars) {
+    if (!f || !f.n) return null;
+    const most = Math.max(1e-9, ...f.bars.map(b => Math.abs(b.v))), neg = f.bars.some(b => b.v < 0), z = neg ? 22 : 0;
+    const tiles = el("div.tiles", {}, el("div.tile", {}, el("i", {}, `today · ${f.n}`), el("b", { cls: f.today.startsWith("-") ? "dn" : "up" }, f.today)),
+      el("div.tile", {}, el("i", {}, "up today"), el("b", {}, `${f.up}`, el("span.quiet", { style: { "font-size": "15px", "font-weight": 600 } }, ` of ${f.n}`))),
+      el("div.tile", {}, el("i", {}, "since start"), el("b", { cls: f.since.startsWith("-") ? "dn" : "up" }, f.since)));
+    if (!bars) return tiles;
+    return [tiles, el("div.card", {}, el("div.line", { style: { "justify-content": "space-between" } }, el("b", {}, "today by variant"), el("a.small", { href: "#/variants" }, "all ›")),
+      el("div.bars", {}, f.bars.map(b => {
+        const w = Math.abs(b.v) / most * (100 - z), up = b.v >= 0;
+        return el("a", { href: "#/variant/" + encodeURIComponent(b.id), "data-k": "bar-" + b.id }, el("span.trim", { style: { color: "var(--variant)" } }, b.name),
+          el("span.t", {}, el("i", { style: { left: (up ? z : z - w) + "%", width: w + "%", background: up ? "var(--up)" : "var(--dn)" } }), neg && el("s", { style: { left: z + "%" } })),
+          el("b.num", { cls: up ? (b.v ? "up" : "quiet") : "dn" }, b.label));
+      })))];
+  }
   const stats = (list, cls) => el("dl", { cls }, list.map(([l, t, r]) => el("div", {}, el("dt", {}, l), el("dd", { cls: r || "val" }, t))));
   const meter = (f, ok) => el("div.meter", { cls: ok ? "ok" : "" }, el("i", { style: { width: Math.round(f * 100) + "%" } }));
   const none = t => el("p.quiet", {}, t);
@@ -363,6 +393,7 @@
     home(d, x) {
       const v = x.variant;
       return [coinPick(d), priceLine(d, x.chart), spotChart(d, x.chart), pick("chart", d.charts.map(c => [c, c]), d.chart, "mini"), hourLine(x.hour),
+        fleet(x.fleet, true),
         v && [el("h2", {}, v.title, el("span", {}, x.view === "live" ? "the live book" : "on paper")), stats([...x.money, ...(x.view === "live" ? [] : [["today", usd(v.today, true), role(v.today)], ["win", v.win, ""]])]),
           chart("pnl", "mid", plus(v.curve, "P&L by hour, on paper"), `P&L of ${v.title}: ${v.pnl}`), gateLines(v.gate, true)],
         el("h2", {}, "open", el("span", {}, x.open.length)), openRows(x.open)];
@@ -405,9 +436,9 @@
       order = () => list.map(v => v.name);
       if (sort === "pnl") list.sort((a, b) => b.n - a.n);
       if (sort === "today") list.sort((a, b) => b.today - a.today);
-      return [title("variants", el("small", {}, `${x.rows.length}`)), pick("sort", [["list", "as listed"], ["pnl", "by P&L"], ["today", "by today"]], sort),
+      return [title("variants", el("small", {}, `${x.rows.length}`)), fleet(x.fleet, false), el("div", { style: { height: "12px" } }), pick("sort", [["list", "as listed"], ["pnl", "by P&L"], ["today", "by today"]], sort),
         x.rows.length ? rows(...list.map(v => el("a.row", { "data-k": v.name, href: "#/variant/" + encodeURIComponent(v.name) },
-          el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥")), v.about && el("div.sub.trim", {}, v.about), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
+          el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥")), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
           spark("s-" + v.name, v.curve),
           el("div.num", { style: { "min-width": "8em" } }, el("b", { cls: v.role }, v.pnl), el("div.sub", { cls: v.today ? role(v.today) : "" }, "today " + usd(v.today, true)), v.ran && el("div.sub", {}, "running " + v.ran))))) : none("Waiting for the engine.")];
     },
@@ -415,7 +446,7 @@
       if (x.none) return [back("variants", "variants"), none(x.none[0].toUpperCase() + x.none.slice(1) + ".")];
       return [back("variants", "variants"), title(x.title, x.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥"), ...tags(x)),
         x.about ? el("p.about", {}, x.about) : el("p.quiet", {}, "No description yet."), x.desc && el("p.quiet.small", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
-        chart("variant", "tall", plus(x.curve, `P&L over its last ${x.points} hours`), `P&L ${x.pnl}`), stats(x.stats.slice(1)),
+        chart("variant", "tall", plus(x.curve, `P&L over its last ${x.points} hours`), `P&L ${x.pnl}`), stats(x.stats.slice(1), "three"),
         x.selected ? el("div.act.off", {}, "selected: the book and gate show it") : el("button.act", { "data-set": "variant", "data-v": x.name }, "Select " + x.title),
         el("p.quiet.small", { style: { "margin-top": "8px" } }, "Selecting changes what you see here, nothing that trades."), controls() && controls().variant(x),
         el("h2", {}, "gate"), gateLines(x.gate), el("h2", {}, "what it buys"), el("div.slots", {}, x.rule.map(r => el("span", { style: { color: "var(--text)" } }, r))),

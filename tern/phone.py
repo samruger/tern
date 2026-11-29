@@ -200,13 +200,25 @@ def menu(scr) -> dict:
 
 # ---------------------------------------------------------------- pages
 
+def fleet(scr) -> dict:
+    """Every variant's day at a glance: today's P&L over all of them, how many are up, the record since each began, and
+    today's best six and worst two as bars."""
+    vs = scr.st.get("variants") or []
+    day = [((v.get("today") or [0])[0] or 0.0, v) for v in vs]
+    order = sorted(day, key=lambda d: -d[0])
+    pick = order if len(order) <= 8 else order[:6] + order[-2:]
+    return {"today": dash.money(sum(t for t, _ in day), True), "up": sum(t > 0 for t, _ in day), "n": len(vs),
+            "since": dash.money(sum(v.get("pnl") or 0.0 for v in vs), True),
+            "bars": [{"name": scr.vn(v["name"]), "id": v["name"], "v": round(t, 2), "label": dash.money(t, True)} for t, v in pick]}
+
+
 def home(scr, arg) -> dict:
     v = scr.vrow(scr.variant)
     b = scr.st.get(book_view(scr)) or {}
     return {"chart": spot_chart(scr), "hour": hour(scr), "view": book_view(scr),
             "money": [[l, t, ROLE.get(c, "")] for l, t, c in scr.book_money(b)[:4]] if b else [],
             "variant": {**variant(scr, v), "gate": gate_of(v), "curve": thin(v.get("curve") or [], 80)} if v else None,
-            "open": positions(scr, b)}
+            "open": positions(scr, b), "fleet": fleet(scr)}
 
 
 def ladder(scr, arg) -> dict:
@@ -279,7 +291,8 @@ def book(scr, arg) -> dict:
 
 
 def variants(scr, arg) -> dict:
-    return {"rows": [{**variant(scr, v), "curve": thin(v.get("curve") or [], 40)} for v in scr.st.get("variants") or []]}
+    return {"rows": [{**variant(scr, v), "curve": thin(v.get("curve") or [], 40)} for v in scr.st.get("variants") or []],
+            "fleet": fleet(scr)}
 
 
 def the_variant(scr, arg):

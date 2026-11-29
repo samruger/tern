@@ -4922,6 +4922,18 @@ class Phone(Rig, unittest.TestCase):
       });
     """
 
+    def test_home_and_variants_sum_up_every_variants_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            scr.read = lambda: None
+            scr.st["variants"] = [dict(v, today=[t, 2, 1], pnl=p) for v, t, p in zip(scr.st["variants"][:4], (12.5, -3.25, 0.0, 40.0), (100.0, -20.0, 5.0, 1.5))]
+            home = self.page(scr, "home")
+            self.assertEqual(home["fleet"]["today"], "+$49.25")
+            self.assertEqual((home["fleet"]["up"], home["fleet"]["n"], home["fleet"]["since"]), (2, 4, "+$86.50"))
+            self.assertEqual([b["name"] for b in home["fleet"]["bars"]], [scr.vn(n) for n in ("band80", "base", "cap1", "band90")])
+            self.assertEqual([b["v"] for b in home["fleet"]["bars"]], [40.0, 12.5, 0.0, -3.25])
+            self.assertEqual(self.page(scr, "variants")["fleet"]["today"], "+$49.25")
+
     def test_the_app_shows_and_edits_a_description(self):
         import shutil
         if not shutil.which("chromium"):
@@ -4931,7 +4943,7 @@ class Phone(Rig, unittest.TestCase):
             self.new(k, "base", "mine", cap=3)
             k._command({"op": "describe", "variant": "mine", "text": "Base, once a strike an hour."}); self.sync()
             got, sent = self.browse(hub, d, stub=True, control=True, drive=self.ABOUT)
-            self.assertIn("Base, once a strike an hour.", got["list"])
+            self.assertNotIn("Base, once a strike an hour.", got["list"])     # the list stays compact: it's on the page
             self.assertEqual(got["page"], "Base, once a strike an hour.")
             self.assertEqual(got["had"], "Base, once a strike an hour.")
             self.assertEqual([c for c, _ in got["log"]], [{"op": "describe", "variant": "mine", "text": "Buys the surest favorites.\nNothing else."}])
