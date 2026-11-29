@@ -4873,6 +4873,88 @@ class Phone(Rig, unittest.TestCase):
                 got, sent = self.browse(hub, d, stub=stub, control=control, budget=3000)
                 self.assertEqual((got["buttons"], got["log"], sent), ([], [], []), (stub, control))
 
+    KINDS = """
+      const wait = async (f, ms = 8000) => { for (let t = 0; t < ms; t += 50) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };
+      const $ = s => document.querySelector(s), open = () => $("#sheet") && !$("#sheet").hidden && $("#sheet h2").textContent;
+      const back = () => wait(() => !(history.state && history.state.sheet));
+      const yes = async () => { const n = __log.length; $('#sheet [data-ans="yes"]').click(); await wait(() => __log.length > n); await back(); };
+      const tap = async s => { const b = await wait(() => $(s)); if (b) b.click(); return wait(open); };
+      const into = async () => { $('#sheet [data-ans="yes"]').click(); await back(); };
+      const out = {};
+      window.addEventListener("load", async () => {
+        location.hash = "#/edit/mine";
+        await wait(() => $('[data-do="rule"][data-v="rule.timeframe"]'));
+        await tap('[data-do="rule"][data-v="rule.timeframe"]');
+        $('#sheet [data-do="choose"][data-v="1"]').click(); await into();
+        out.tf = await wait(() => $(".draft") && $("main").textContent.includes("15 minutes") && $("main").textContent);
+        await tap('[data-do="rule"][data-v="rule.style"]');
+        $('#sheet [data-do="choose"][data-v="1"]').click(); await into();
+        out.swing = await wait(() => $('[data-do="rule"][data-v="rule.target"]') && [...document.querySelectorAll('[data-do="rule"]')].map(b => b.dataset.v));
+        await tap('[data-do="rule"][data-v="rule.signals"]');
+        out.chips = [...document.querySelectorAll('#sheet [data-do="chip"]')].length;
+        $('#sheet [data-do="chip"][data-v="21"]').click(); await into();
+        await tap('[data-do="rule"][data-v="rule.stop"]');
+        $('#sheet [data-do="nudge"][data-v="1"]').click(); out.stop = $("#sheet .box").textContent; await into();
+        await tap('[data-do="keep"]'); await yes();
+        out.log = window.__log || [];
+        const pre = document.createElement("pre"); pre.id = "out"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+      });
+    """
+
+    def test_the_app_makes_a_15_minute_swing_variant(self):
+        """In headless chromium: the app's editor switches the timeframe (coins and slots move with it) and the kind (its
+        rows follow), toggles a signal and saves the lot as one new variant."""
+        import shutil
+        if not shutil.which("chromium"):
+            raise unittest.SkipTest("needs chromium")
+        with tempfile.TemporaryDirectory() as d:
+            k, hub = self.hub(d)
+            self.new(k, "base", "mine", cap=3); self.sync()
+            got, sent = self.browse(hub, d, stub=True, control=True, drive=self.KINDS)
+            self.assertIn("15 minutes", got["tf"])
+            self.assertIn("rule.signals", got["swing"]); self.assertNotIn("rule.band_lo", got["swing"])
+            self.assertEqual(got["chips"], 28)
+            self.assertIn("off → 1¢", got["stop"].replace("Into the draft: stop ", ""))
+            [(cmd, _)] = got["log"]
+            self.assertEqual(cmd["op"], "variant_new")
+            r = cmd["rule"]
+            self.assertEqual((r["timeframe"], r["series"], r["minutes"], r["buy_until"], r["style"], r["stop"]),
+                             ("15m", ["KXBTC15M"], [10, 5, 3], 3, "swing", 0.01))
+            self.assertEqual(r["signals"], ["bb_bounce@15", "rsi_rev@5", "macd@15"])
+            self.assertIn("new variant", k._command(cmd))
+
+    def test_a_15_minute_contract_and_a_swing_position_say_what_they_are(self):
+        from tern import phone
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            got = phone.positions(scr, {"pos": [{"t": "KXBTC15M-26NOV291015-15", "q": 14, "avg": 0.35, "mark": 0.5, "pnl": 2.1,
+                                                 "close": 0, "target": 0.7, "stop": 0.15}]})
+            self.assertEqual(got[0]["exit"], "sells at 70¢ · stop 15¢")
+            self.assertEqual(phone.positions(scr, {"pos": [{"t": self.T, "q": 5, "avg": 0.8, "mark": 0.8, "pnl": 0, "close": 0}]})[0]["exit"], "")
+            self.assertEqual(scr.bet_title("KXBTC15M", 59963.85), "BTC up from $59,964?")
+            self.assertEqual(scr.bet_title("KXBTCD", 60500.0), "BTC above $60,500?")
+
+    def test_the_edit_page_has_both_kinds_and_each_timeframes_choices(self):
+        from tern import config, variants as varmod, shadow
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            rule = varmod.retimed({**shadow.rule_of("base", k.cfg, k.shadow.own), "style": "swing"}, "15m")
+            k.shadow.own.add(rule, "sw"); self.sync()
+            data = self.page(scr, "edit", "sw")
+            self.assertEqual([r["key"] for r in data["rows"]], [s.key for s in varmod.rows_for(rule)])
+            self.assertEqual(sorted(data["kinds"]), ["fav", "swing"])
+            coins = next(r for r in data["rows"] if r["key"] == "rule.series")
+            self.assertEqual(coins["choices"], list(config.SERIES15))
+            self.assertEqual(data["choices"]["1h"]["coins"], list(config.SERIES))
+            self.assertEqual(data["choices"]["15m"]["slots"], [12, 10, 8, 5, 3, 2, 1])
+            self.assertEqual(data["retime"]["1h"]["series"], ["KXBTCD"])
+            pick = next(r for r in data["rows"] if r["key"] == "rule.style")
+            self.assertEqual(pick["choices"], [["fav", "favorites"], ["swing", "swing"]])
+            sig = next(r for r in data["rows"] if r["key"] == "rule.signals")
+            self.assertEqual(sig["choices"][0], ["bb_bounce@5", "bollinger bounce 5m"])
+            stop = next(r for r in data["rows"] if r["key"] == "rule.stop")
+            self.assertEqual(stop["shown"], "off")
+
     def test_a_rename_in_the_app_takes_its_page_and_draft_along(self):
         """In headless chromium: renaming one of your own moves the page to the new name, and its draft goes with it."""
         import shutil

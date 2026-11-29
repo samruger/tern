@@ -81,7 +81,7 @@ def engine(scr) -> dict:
     ok = now - hb < 5 and not st.get("stopped")
     if ok:
         sec = ((st.get("spot") or {}).get(cfgmod.SERIES[scr.series]) or {}).get("sec") or []
-        ev = (st.get("events") or {}).get(scr.series) or {}
+        ev = (st.get("events") or {}).get(scr.ev_series()) or {}
         old = [f"{what} {dash.ago(age)}" for what, age, most in (("spot", now - sec[-1][0] if sec else 0, 10), ("ladder", ev.get("age") or 0, 30)) if age > most]
         return {"ok": True, "text": " · ".join(old) + " old" if old else ""}
     text = "the engine is paused" if not scr.alive else "the engine is starting" if st.get("stopped") or not hb else \
@@ -104,11 +104,11 @@ def coins(scr) -> list:
 def hour(scr) -> dict:
     """When the coin's hour closes, and the selected variant's slots in it: done, the next one, later."""
     now, S = time.time(), scr.strat() or {}
-    ev = (scr.st.get("events") or {}).get(scr.series) or {}
+    ev = (scr.st.get("events") or {}).get(scr.ev_series()) or {}
     left = (ev.get("close") or 0) - now
     if left <= 0:
         return {}
-    mins = sorted(S.get("minutes") or [], reverse=True) if scr.series in (S.get("series") or []) else []
+    mins = sorted(S.get("minutes") or [], reverse=True) if scr.ev_series() in (S.get("series") or []) and ((scr.vrow(scr.variant) or {}).get("rule") or {}).get("style") != "swing" else []
     nxt = max((m for m in mins if m * 60 < left), default=None)
     return {"left": dash.clock(left), "slots": [{"at": f"{m:g}m", "state": "done" if m * 60 >= left else "next" if m == nxt else "later",
                                                  "in": dash.clock(left - m * 60) if m == nxt else ""} for m in mins]}
@@ -132,7 +132,9 @@ def bet(ticker: str, q: float) -> dict:
 def positions(scr, b: dict) -> list:
     now = time.time()
     return [{**bet(p["t"], p["q"]), "avg": dash.cents(p["avg"]).strip(), "mark": dash.cents(p.get("mark")).strip(),
-             "pnl": dash.money(p.get("pnl"), True), "role": signed(p.get("pnl")), "closes": dash.clock((p.get("close") or now) - now)}
+             "pnl": dash.money(p.get("pnl"), True), "role": signed(p.get("pnl")), "closes": dash.clock((p.get("close") or now) - now),
+             "exit": " · ".join(([f"sells at {p['target'] * 100:.0f}¢"] if p.get("target") else []) +
+                                ([f"stop {p['stop'] * 100:.0f}¢"] if p.get("stop") else []))}
             for p in b.get("pos") or []]
 
 
@@ -238,7 +240,7 @@ def contract(scr, arg) -> dict:
     bid, ask = r["b"], r["a"]
     mid = (bid + ask) / 2 if bid is not None and ask is not None else bid if bid is not None else ask
     no = lambda p: None if p is None else 1 - p
-    now, close = time.time(), ((scr.st.get("events") or {}).get(scr.series) or {}).get("close")
+    now, close = time.time(), ((scr.st.get("events") or {}).get(scr.ev_series()) or {}).get("close")
     pts = scr.contract_points(scr.sel)
     t0 = (close or now) - 3600
     t0 = min(t0, pts[0][0]) if pts else t0
@@ -246,7 +248,7 @@ def contract(scr, arg) -> dict:
     tick = [x["t"] for x in scr.ladder()]
     i = tick.index(r["t"])
     held = next((p for p in (scr.cur_book() or {}).get("pos", []) if p["t"] == r["t"]), None)
-    return {"t": r["t"], "title": f"{prod.split('-')[0]} above ${dash.strike_label(r['k'])}?",
+    return {"t": r["t"], "title": scr.bet_title(scr.ev_series(), r["k"]),
             "yes": [dash.cents(bid).strip(), dash.cents(ask).strip()], "no": [dash.cents(no(ask)).strip(), dash.cents(no(bid)).strip()],
             "p": mid, "vol": dash.volume(r["v"]), "band": [S.get("band_lo", 0.75), S.get("band_hi", 0.95)],
             "chart": {"vals": vals, "t0": now - (now - t0) * len(vals) / POINTS, "t1": now},
@@ -263,7 +265,8 @@ def book(scr, arg) -> dict:
         if t.get("kind") == "settle":
             q = -t["delta"]
             won = (t.get("result") == "yes") == (q > 0)
-            done.append({**bet(t["ticker"], q), "won": "void" if t.get("result") == "void" else "won" if won else "lost",
+            done.append({**bet(t["ticker"], q), "won": "void" if t.get("result") == "void" else "sold" if t.get("result") == "sold" else
+                         "won" if won else "lost",
                          "pnl": dash.money(t["realized"], True), "role": signed(t["realized"]), "ago": dash.ago(now - t["ts"])})
         elif t.get("kind") == "fill":
             q = t["delta"]
@@ -404,9 +407,10 @@ def help_page(scr, arg) -> dict:
     return {"sections": out}
 
 
-def setting_row(scr, r, value, about: list) -> dict:
-    """One setting as the app draws it. value: the setting's own (a list for slots and coins, None for a cap that is off)."""
-    choices = [[k, v] for k, v in dash.LOG_FILTERS.items()] if r.kind == "choice" else \
+def setting_row(scr, r, value, about: list, choices: list | None = None) -> dict:
+    """One setting as the app draws it. value: the setting's own (a list for slots and coins, None for a cap that is off).
+    choices: a rule's coins or slots, which depend on its timeframe."""
+    choices = choices if choices is not None else [[k, v] for k, v in dash.LOG_FILTERS.items()] if r.kind == "choice" else \
         [[k, v] for k, v in varmod.PICKS[r.name]] if r.kind == "pick" else \
         [[s, varmod.signal_label(s)] for s in scr.set_choices(r)] if r.kind == "signals" else \
         scr.set_choices(r) if r.kind in ("slots", "coins") else []
@@ -439,14 +443,25 @@ def edit_page(scr, arg) -> dict:
     if all(rule.get(f.name) is not None for f in varmod.RULE_SETTINGS if f.name not in varmod.MAY_BE_OFF):
         ctx["vol"], ctx["price"] = scr.vols(rule["series"]), scr.price(rule["series"][0])
         told = {"cap": None, "max_vol": None, **rule}
-    rows = []
-    for f in varmod.rows_for(rule):
-        try:
-            about = aboutmod.rule(f.name, told, ctx) if told else []
-        except (KeyError, TypeError, ValueError):
-            about = []
-        rows.append(setting_row(scr, f, rule.get(f.name), about or [("text", f.what[:1].upper() + f.what[1:] + ".")]))
-    return {"from": v["name"], "title": scr.vn(v["name"]), "own": bool(v.get("own")), "rows": rows}
+    tf = rule.get("timeframe", "1h")
+    choices = {t: {"coins": list(varmod.coin_choices(t)),
+                   "slots": sorted({*varmod.slot_choices(t), *(rule.get("minutes") or [] if t == tf else [])}, reverse=True)}
+               for t in cfgmod.TIMEFRAMES}
+    kinds = {}
+    for style, _ in varmod.PICKS["style"]:          # both kinds' rows: the draft may change its kind
+        rows = []
+        for f in varmod.rows_for({**rule, "style": style}):
+            try:
+                about = aboutmod.rule(f.name, told, ctx) if told else []
+            except (KeyError, TypeError, ValueError):
+                about = []
+            rows.append(setting_row(scr, f, rule.get(f.name), about or [("text", f.what[:1].upper() + f.what[1:] + ".")],
+                                    choices[tf].get(f.kind) if f.kind in ("coins", "slots") else None))
+        kinds[style] = rows
+    retime = {t: {f: varmod.retimed(rule, t)[f] for f in ("timeframe", "series", "minutes", "buy_until", "sell_by")}
+              for t in cfgmod.TIMEFRAMES} if rule else {}
+    return {"from": v["name"], "title": scr.vn(v["name"]), "own": bool(v.get("own")), "rows": kinds[rule.get("style", "fav")],
+            "kinds": kinds, "choices": choices, "retime": retime}
 
 
 MAKE = {"home": home, "ladder": ladder, "contract": contract, "book": book, "variants": variants, "variant": one_variant,

@@ -1156,6 +1156,11 @@ class Screen:
             self.put(y, x + 1 + k * w // 4, time.strftime("%H:%M", time.localtime(t0 + (t1 - t0) * k / 4)), self.P(self.P.grey))
         self.put(y, x + w - 3, "now", self.P(self.P.grey))
 
+    def bet_title(self, series: str, strike: float) -> str:
+        """A strike as the bet it is: above it at the hour's close, or up from it (the quarter's opening price) on 15m."""
+        word = "up from" if cfgmod.timeframe_of(series) == "15m" else "above"
+        return f"{cfgmod.coin(series)} {word} ${strike_label(strike)}?"
+
     def ev_series(self) -> str:
         """The series the ladder, contract and log boxes show: the coin picked (C), on the selected variant's timeframe."""
         tf = ((self.vrow(self.variant) or {}).get("rule") or {}).get("timeframe", "1h")
@@ -1189,7 +1194,7 @@ class Screen:
         r = self.row(self.sel)
         prod = cfgmod.SERIES[self.series]
         coin = prod.split("-")[0]
-        title = f"{coin} above ${strike_label(r['k'])}?" if r else "contract"
+        title = self.bet_title(self.ev_series(), r["k"]) if r else "contract"
         self.box(y, x, h, w, "contract", self.P.border("contract"), PANEL_KEYS["contract"](self))
         if not r:
             self.put(y + 2, x + 3, "waiting for the hourly event…", P(self.P.grey)); return

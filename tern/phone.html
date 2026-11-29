@@ -328,7 +328,7 @@
     return el("div.line", {}, el("span.price", {}, "$" + price(last)), el("b", { cls: role(chg) }, pct(chg)), el("span.quiet", {}, d.chart));
   }
   const betRow = (p, right, sub, to) => el(to ? "a.row" : "div.row", to ? { href: "#/" + to } : {}, el("div.grow", {}, el("span.trim", {}, el("b", { style: { color: "var(--variant)" } }, p.coin), " ", p.strike, " ", el("b", { cls: p.side === "YES" ? "up" : "no" }, p.side), " ", p.qty), el("div.sub", {}, sub)), el("div.num", {}, right));
-  const openRows = list => list.length ? rows(...list.map(p => betRow(p, el("b", { cls: p.role }, p.pnl), `${p.avg}¢ now ${p.mark}¢, closes in ${p.closes}`))) : none("No open positions.");
+  const openRows = list => list.length ? rows(...list.map(p => betRow(p, el("b", { cls: p.role }, p.pnl), `${p.avg}¢ now ${p.mark}¢, closes in ${p.closes}` + (p.exit ? ` · ${p.exit}` : "")))) : none("No open positions.");
   const plus = (a, foot) => ({ vals: a, grad: theme.grads[a.length && a[a.length - 1] >= 0 ? "eq_up" : "eq_dn"], zero: true, fmt: v => (v < 0 ? "-$" : "$") + Math.abs(v).toFixed(Math.abs(v) < 100 ? 1 : 0), foot,
     marks: [{ v: 0, color: pal[theme.grey], text: "$0", faint: true }], none: "the curve starts after a couple of settled hours" });
   const tags = v => [v.selected && el("span.tag.sel", {}, "selected"), v.live && el("span.tag.live", {}, "live"), !v.on && el("span.tag", {}, "off"), v.passed && el("span.tag.pass", {}, "✓ gate")];
@@ -468,7 +468,7 @@
       const c = controls();
       return [back("variant/" + encodeURIComponent(x.from), x.title), title(x.title, el("small", {}, x.own ? "your own" : "built in")),
         c ? c.draft(x) : el("p.quiet.small", {}, "What it trades with. A new variant from it is made in the app, or on the desk (e)."),
-        rows(...x.rows.map(r => c ? c.rule(x, r) : setRow(r)))];
+        rows(...(c ? c.rows(x) : x.rows).map(r => c ? c.rule(x, r) : setRow(r)))];
     },
   };
   function table(head, body) {
@@ -493,9 +493,13 @@
     const coin = s => ((last.coins || []).find(c => c.series === s) || {}).coin || s;
     const g = v => String(+(+v).toPrecision(6));
     const same = (a, b) => Array.isArray(a) && Array.isArray(b) ? JSON.stringify([...a].sort()) === JSON.stringify([...b].sort()) : a === b;
+    const label = (r, v) => ((r.choices || []).find(c => Array.isArray(c) && c[0] === v) || [v, String(v)])[1];
     function fmt(r, v) {                                    // as the screen shows it (Screen.set_fmt)
       if (r.kind === "cap") return v ? g(v) : "off";
+      if (r.kind === "pcap") return v ? Math.round(v * 100) + "¢" : "off";
       if (v === null || v === undefined) return "?";
+      if (r.kind === "pick") return label(r, v);
+      if (r.kind === "signals") return v.map(s => label(r, s)).join(" + ");
       if (r.kind === "bool") return v ? "on" : "off";
       if (r.kind === "p") return Math.round(v * 100) + "¢";
       if (r.kind === "slots") return v.join(" ");
@@ -503,7 +507,7 @@
       if (r.kind === "n") return g(v);
       return (v < 0 ? "-" : "") + "$" + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(".00", "");
     }
-    const decimals = r => r.kind === "p" || r.kind === "usd" ? 2 : r.kind === "cap" && r.key !== "rule.cap" ? 1 : 0;
+    const decimals = r => r.kind === "p" || r.kind === "pcap" || r.kind === "usd" ? 2 : r.kind === "cap" && r.key === "rule.max_vol" ? 1 : 0;
     const snap = (r, v) => +Math.max(r.lo, Math.min(r.hi, Math.round(v / r.step) * r.step)).toFixed(decimals(r));
 
     // ---- sending: signed by the app, then to /act; what the desk says, then what the engine answers, in the say line
@@ -603,6 +607,8 @@
     function editor(r, v) {
       if (r.kind === "bool") return el("div.pick", {}, [[true, "on"], [false, "off"]].map(([b, t]) => el("button", { cls: v === b ? "on" : "", "aria-pressed": String(v === b), "data-do": "nudge", "data-v": String(b) }, t)));
       if (r.kind === "slots" || r.kind === "coins") return el("div.pick", {}, r.choices.map((c, i) => el("button", { cls: (v || []).includes(c) ? "on" : "", "aria-pressed": String((v || []).includes(c)), "data-do": "chip", "data-v": String(i) }, r.kind === "coins" ? coin(c) : c + "m")));
+      if (r.kind === "signals") return el("div.pick", {}, r.choices.map(([c, t], i) => el("button", { cls: (v || []).includes(c) ? "on" : "", "aria-pressed": String((v || []).includes(c)), "data-do": "chip", "data-v": String(i) }, t)));
+      if (r.kind === "pick") return el("div.pick", {}, r.choices.map(([c, t], i) => el("button", { cls: v === c ? "on" : "", "aria-pressed": String(v === c), "data-do": "choose", "data-v": String(i) }, t)));
       const shown = fmt(r, v);
       return el("div.step", {}, el("button", { "data-do": "nudge", "data-v": "-1", "aria-label": "less" }, "−"),
         el("input.num", { "data-k": r.key + ":" + shown, value: shown, "data-was": shown, inputmode: "decimal", "aria-label": r.label, autocomplete: "off" }),
@@ -610,26 +616,30 @@
     }
     function typed(n) {                                     // what was typed, as the screen takes it: $ and , and ¢ left out, cents as cents
       const q = asked, r = q.row, t = n.value.replace(/[\s$,¢]/g, "");
-      if (r.kind === "cap" && (t === "" || t === "off")) { q.value = null; return true; }
+      if ((r.kind === "cap" || r.kind === "pcap") && (t === "" || t === "off")) { q.value = null; return true; }
       const v = Number(t);
       if (!t || !isFinite(v)) { say(`not a number: ${n.value.trim()}`); n.value = n.dataset.was; return false; }
-      q.value = r.kind === "p" && v > 1 ? v / 100 : v;
+      q.value = (r.kind === "p" || r.kind === "pcap") && v > 1 ? v / 100 : v;
       return true;
     }
     function nudge(b) {
       const q = asked, r = q.row;
       if (r.kind === "bool") q.value = b.dataset.v === "true";
       else {
-        const cur = q.value === null || q.value === undefined ? (r.kind === "cap" ? 0 : null) : q.value;
+        const cur = q.value === null || q.value === undefined ? (r.kind === "cap" || r.kind === "pcap" ? 0 : null) : q.value;
         if (cur === null) { say("no value from the engine yet"); return; }
-        q.value = snap(r, cur + Number(b.dataset.v) * r.step);
+        const to = cur + Number(b.dataset.v) * r.step;
+        q.value = r.kind === "pcap" && to < r.lo - 1e-9 ? null : snap(r, to);   // under a stop's lowest is off
         if (r.kind === "cap" && !q.value) q.value = null;
       }
       draw();
     }
+    function choose(b) {
+      asked.value = asked.row.choices[Number(b.dataset.v)][0]; draw();
+    }
     function chip(b) {
-      const q = asked, r = q.row, c = r.choices[Number(b.dataset.v)], have = q.value || [];
-      const want = r.choices.filter(x => have.includes(x) !== (x === c));
+      const q = asked, r = q.row, key = x => Array.isArray(x) ? x[0] : x, c = key(r.choices[Number(b.dataset.v)]), have = q.value || [];
+      const want = r.choices.map(key).filter(x => have.includes(x) !== (x === c));
       if (!want.length) { say(`at least one of the ${r.label} stays on`); return; }
       q.value = want; draw();
     }
@@ -716,15 +726,23 @@
     // ---- a variant's settings, into a draft: nothing is sent until it is saved as a new variant
     const field = r => r.key.slice("rule.".length);
     const draftOf = x => drafts.get(x.from) || {};
-    const draftLines = (x, d) => x.rows.filter(r => field(r) in d).map(r => `  ${r.label}  ${fmt(r, r.value)} → ${fmt(r, d[field(r)])}`);
+    // the rows the draft has: its kind's, with its timeframe's coins and slots to pick from
+    const allRows = x => x.kinds ? [...new Map(Object.values(x.kinds).flat().map(r => [r.key, r])).values()] : x.rows;
+    function rowsOf(x) {
+      if (!x.kinds) return x.rows;
+      const d = draftOf(x), saved = k => (allRows(x).find(r => r.key === "rule." + k) || {}).value;
+      const style = "style" in d ? d.style : saved("style"), tf = "timeframe" in d ? d.timeframe : saved("timeframe");
+      return (x.kinds[style] || x.rows).map(r => (r.kind === "coins" || r.kind === "slots") && x.choices && x.choices[tf] ? { ...r, choices: x.choices[tf][r.kind] } : r);
+    }
+    const draftLines = (x, d) => allRows(x).filter(r => field(r) in d).map(r => `  ${r.label}  ${fmt(r, r.value)} → ${fmt(r, d[field(r)])}`);
     function setRule(x, r) {
       const f = field(r), d0 = draftOf(x);
       const q = { row: r, value: f in d0 ? d0[f] : r.value, color: "variant", kept: "", view: () => ({ title: r.label,
         lines: [about(r.about), editor(r, q.value), same(q.value, r.value) ? el("p.quiet", {}, `${x.title} has ${r.shown}.`) : `Into the draft: ${r.label} ${r.shown} → ${fmt(r, q.value)}?`] }),
       yes: () => {
         let v = q.value;
-        if (typeof v === "number") v = f === "cap" || r.kind === "n" ? Math.trunc(v) : +v.toFixed(decimals(r));
-        if (r.kind === "cap" && !v) v = null;
+        if (typeof v === "number") v = f === "cap" || f === "sell_by" || r.kind === "n" ? Math.trunc(v) : +v.toFixed(decimals(r));
+        if ((r.kind === "cap" || r.kind === "pcap") && !v) v = null;
         if (!inRange(r, v)) return false;
         const d = { ...draftOf(x) }, other = { band_lo: "band_hi", band_hi: "band_lo" }[f];
         if (other) {
@@ -732,6 +750,11 @@
           if (typeof edge === "number" && (f === "band_lo" ? v >= edge : v <= edge)) { say(`${r.label} must stay ${f === "band_lo" ? "below" : "above"} ${Math.round(edge * 100)}¢`); return false; }
         }
         if (same(v, r.value)) delete d[f]; else d[f] = v;
+        if (f === "timeframe" && x.retime && x.retime[v])    // the coins, slots and minutes move with it
+          for (const [k, w] of Object.entries(x.retime[v])) {
+            const z = allRows(x).find(z => z.key === "rule." + k);
+            if (z && same(w, z.value)) delete d[k]; else d[k] = w;
+          }
         if (Object.keys(d).length) drafts.set(x.from, d); else drafts.delete(x.from);
         render(shown);
       } };
@@ -754,9 +777,10 @@
 
     // a tap on one of them, in the page or in the question
     function press(b) {
-      const x = data, v = b.dataset.v, row = () => (x.groups ? x.groups.flatMap(z => z.rows) : x.rows || []).find(r => r.key === v);
+      const x = data, v = b.dataset.v, row = () => (x.groups ? x.groups.flatMap(z => z.rows) : x.kinds ? rowsOf(x) : x.rows || []).find(r => r.key === v);
       const DO = { on: turn, rename, reset, fav: x => act({ op: "favorite", variant: x.name, on: !x.fav }), delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
-        save: () => act({ op: "report_save", report: x.id }), change: () => row() && change(row()), rule: () => row() && setRule(x, row()), nudge: () => nudge(b), chip: () => chip(b) };
+        save: () => act({ op: "report_save", report: x.id }), change: () => row() && change(row()), rule: () => row() && setRule(x, row()), nudge: () => nudge(b), chip: () => chip(b),
+        choose: () => choose(b) };
       if (DO[b.dataset.do] && (asked ? b.closest("#sheet") : !b.closest("#sheet"))) DO[b.dataset.do](x);
     }
     main.addEventListener("click", e => {
@@ -768,6 +792,7 @@
     const tool = (what, text, cls) => el("button.act", { "data-do": what, cls }, text);
     return {
       hear, follow, busy: () => !!(asked || drafts.size || waiting.size),     // (nothing a reload would lose)
+      rows: rowsOf,
       variant: x => [el("div.tools", {}, tool("fav", x.fav ? "♥ favorite" : "♡ favorite", x.fav ? "fav" : ""), tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("reset", "start over"),
           x.own ? tool("delete", "delete") : el("div.act.off", {}, "built in")),
         tool("live", x.live_ask.kind === "off" ? "live off" : x.live_ask.kind === "move" ? "move live here" : "go live", "red")],
