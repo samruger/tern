@@ -1118,6 +1118,9 @@ class Desk:
         out = {"desc": shadowmod.desc_of(name, own), "rule": shadowmod.rule_of(name, cfg, own), "own": name in own.all, "on": name not in own.off,
                "cash": round(shadow.cash(name, shadowmod.start_of(name, cfg, own)), 2),
                "paper_limits": own.paper_limits(name), "stopped": shadow.stopped(name, time.time())}
+        began = shadow.began(name, own.all[name].get("made") if name in own.all else None)
+        if began is not None:                    # when its record began: the phone shows how long it has run
+            out["began"] = round(began)
         runs = shadow.runs(name)
         if runs:                                 # started over (R): when last, and how many runs before this one
             out.update(since=shadowmod.run_of(runs[-1])[1], runs=len(runs))

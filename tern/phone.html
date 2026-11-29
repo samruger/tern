@@ -407,7 +407,7 @@
         x.rows.length ? rows(...list.map(v => el("a.row", { "data-k": v.name, href: "#/variant/" + encodeURIComponent(v.name) },
           el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥")), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
           spark("s-" + v.name, v.curve),
-          el("div.num", { style: { "min-width": "8em" } }, el("b", { cls: v.role }, v.pnl), el("div.sub", { cls: v.today ? role(v.today) : "" }, "today " + usd(v.today, true)))))) : none("Waiting for the engine.")];
+          el("div.num", { style: { "min-width": "8em" } }, el("b", { cls: v.role }, v.pnl), el("div.sub", { cls: v.today ? role(v.today) : "" }, "today " + usd(v.today, true)), v.ran && el("div.sub", {}, "running " + v.ran))))) : none("Waiting for the engine.")];
     },
     variant(d, x) {
       if (x.none) return [back("variants", "variants"), none(x.none[0].toUpperCase() + x.none.slice(1) + ".")];

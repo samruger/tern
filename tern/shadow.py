@@ -210,6 +210,7 @@ class Shadow:
         self.closes: dict[str, float] = {}         # event -> close time, to order the hours
         self.recent: dict[str, deque] = {}         # variant -> its last settled rows, for view()
         self.fees: dict[str, float] = {}           # variant -> entry fees paid on settled rows
+        self.first: dict[str, float] = {}          # variant -> when its first settled row was bought
         self.dirty = False
         self.changes = 0                           # goes up whenever rows are added or settled: summaries cache on it
         self._today: tuple = (None, {})            # ((changes, day), variant -> today()) since then
@@ -260,6 +261,9 @@ class Shadow:
             self.closes[r["event"]] = r["close"]
         self.recent.setdefault(r["v"], deque(maxlen=30)).append(r)
         self.fees[r["v"]] = self.fees.get(r["v"], 0.0) + (r.get("fee") or 0.0)
+        ts = r.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts < self.first.get(r["v"], math.inf):
+            self.first[r["v"]] = ts
 
     def _close(self, r: dict, pnl: float, **extra) -> None:
         self.changes += 1
@@ -299,7 +303,7 @@ class Shadow:
         for r in self.rows:
             if r.get("v") == old:
                 r["v"] = new
-        for d in (self.agg, self.recent, self.fees, self.days):
+        for d in (self.agg, self.recent, self.fees, self.days, self.first):
             if old in d:
                 d[new] = d.pop(old)
         for r in self.recent.get(new, ()):
@@ -324,6 +328,19 @@ class Shadow:
             every = sorted((k for k in self.keys() if run_of(k)), key=lambda k: (k.split(RUN)[0], k.split(RUN, 1)[1]))
             self._runs = (self.changes, every)
         return [k for k in self._runs[1] if name is None or run_of(k)[0] == name]
+
+    def began(self, name: str, made: float | None = None) -> float | None:
+        """When a variant's record began: its start-over (R), else the earlier of when it was made and its first entry.
+        None when nothing says."""
+        runs = self.runs(name)
+        if runs:
+            try:
+                return time.mktime(time.strptime(runs[-1].split(RUN, 1)[1][:13], "%Y%m%d-%H%M"))
+            except ValueError:
+                pass
+        seen = [t for t in (self.first.get(name), made or None, *(r["ts"] for r in self.rows if r["v"] == name))
+                if isinstance(t, (int, float)) and t > 0]
+        return min(seen) if seen else None
 
     def start_over(self, name: str, now: float) -> str | None:
         """R: the variant's record so far, settled and open, moves to an earlier run's key, so it starts again with an

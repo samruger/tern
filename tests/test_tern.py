@@ -2998,6 +2998,39 @@ class PhoneFavorites(Rig, unittest.TestCase):
             self.assertEqual(dash.read_favs(d)[1], ["calm", "late"])
 
 
+class RunTime(Rig, unittest.TestCase):
+    """The phone's variants list: how long each variant's record has run."""
+
+    def test_ran_reads_in_hours_then_days(self):
+        from tern.phone import ran
+        self.assertEqual([ran(b, 100_000) for b in (100_000 - 600, 100_000 - 14 * 3600, 100_000 - (3 * 24 + 4) * 3600)],
+                         ["under 1h", "14h", "3d 4h"])
+        self.assertEqual((ran(None), ran(True)), ("", ""))
+
+    def test_from_its_first_entry_when_made_or_started_over(self):
+        import time
+        from tern import web
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.assertIsNone(k.shadow.began("base"))                           # nothing yet
+            k._shadow(); k.shadow.settle({self.T: True})
+            first = k.shadow.first["base"]
+            self.assertEqual(k.shadow.began("base"), first)
+            self.assertEqual(self.desk(d).shadow.began("base"), first)          # from the settled file after a restart
+            self.new(k, name="mine", cap=3)
+            made = k.shadow.own.all["mine"]["made"]
+            self.assertEqual(k.shadow.began("mine", made), made)
+            self.assertEqual(k.shadow.began("mine", made + 99999), made + 99999)   # (nothing earlier)
+            k._command({"op": "reset", "variant": "base"})
+            self.assertAlmostEqual(k.shadow.began("base"), time.time(), delta=61)   # its new run, from the start-over
+            st = self.status(k)
+            self.assertTrue(all("began" in v for v in st["variants"] if v["name"] in ("base", "mine")))
+            self.assertNotIn("began", next(v for v in st["variants"] if v["name"] == "early"))   # (no 10m slot: nothing yet)
+            k2, scr = self.setup(d)
+            rows = {r["name"]: r for r in web.Hub(d).phone({"page": "variants"})["data"]["rows"]}
+            self.assertEqual((rows["base"]["ran"], rows["early"]["ran"]), ("under 1h", ""))
+
+
 class ScreenVariants(Rig, unittest.TestCase):
     """e, D and r, and the draft e opens, on a real engine's status."""
 

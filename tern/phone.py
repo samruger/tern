@@ -151,6 +151,14 @@ def gate_of(v: dict) -> dict:
     return {"passed": bool(g.get("passed")), "checks": out}
 
 
+def ran(began, now: float | None = None) -> str:
+    """How long a variant's record has run: "14h", "3d 4h"; empty when the engine doesn't say."""
+    if not isinstance(began, (int, float)) or isinstance(began, bool):
+        return ""
+    h = max(0, int(((time.time() if now is None else now) - began) // 3600))
+    return "under 1h" if h < 1 else f"{h}h" if h < 24 else f"{h // 24}d {h % 24}h"
+
+
 def variant(scr, v: dict) -> dict:
     """A variant's row."""
     st, today = scr.st, v.get("today") or [0, 0, 0]
@@ -162,7 +170,7 @@ def variant(scr, v: dict) -> dict:
             "ct": f"{v['per_contract'] * 100:+.2f}¢" if v.get("per_contract") is not None else "-",
             "passed": bool((v.get("gate") or {}).get("passed")), "stopped": bool(v.get("stopped")),
             "start": dash.money((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or "",
-            "fav": v["name"] in scr.favs}
+            "fav": v["name"] in scr.favs, "ran": ran(v.get("began"))}
 
 
 def book_view(scr) -> str:
