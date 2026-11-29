@@ -26,7 +26,6 @@ import time
 from .config import GONE, SERIES, Setting, coin
 
 FILE = "variants.json"
-MAX_OWN = 24                                     # of your own
 NAME_MAX = 12                                    # a variant's key and display name
 KEY = re.compile(r"[a-z][a-z0-9-]{0,11}")
 SLOT_CHOICES = (30, 25, 20, 15, 10, 5)           # minutes before the close a rule may enter at
@@ -332,8 +331,6 @@ class VariantSet:
     def add(self, rule: dict, name: str = "", parent: str = "", taken=(), deleted: bool = False, called: str = "") -> str:
         """A new variant; returns its key. Without a name it is called after what its parent is called (called, else
         its title here, else its key): band80-2."""
-        if not deleted and len(self.active()) >= MAX_OWN:
-            raise ValueError(f"at most {MAX_OWN} variants of your own: delete one first (D)")
         bad = why_bad(rule)
         if bad:
             raise ValueError(f"{parent or 'that rule'} can't be used as it is: {bad}")

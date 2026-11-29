@@ -2125,7 +2125,7 @@ class Tabs(Rig, unittest.TestCase):
                 k, scr = self.setup(d, H, W)
                 self.press("5")
                 at, labels = [], lambda: [i for i, l in enumerate(self.text().splitlines()) if "the curve starts after" in l]
-                for n in range(24):                                            # 10 built in, up to 24 of your own
+                for n in range(24):                                            # 10 built in, 24 of your own
                     at.append((labels(), next(i for i, l in enumerate(self.text().splitlines()) if "base: the rule" in l or ": " in l and "every slot" in l)))
                     self.new(k, name=f"v{n}"); self.sync(); scr.draw()
                 self.assertEqual(len(set(map(str, at))), 1, (H, W, at))        # in one place whatever the list holds
@@ -2658,15 +2658,14 @@ class OwnVariants(Rig, unittest.TestCase):
         self.assertEqual((s.variant, s.var_sel, s.edit_var, s.favs), ("base-6", "base-6", "base-6", ["base-6"]))
         self.assertEqual([v["name"] for v in s.st["variants"]], ["base-6", "base"])
 
-    def test_only_so_many(self):
-        from tern import variants
+    def test_no_limit_to_how_many(self):
         with tempfile.TemporaryDirectory() as d:
             k = self.desk(d)
-            for i in range(variants.MAX_OWN):
+            for i in range(40):
                 k._command({"op": "variant_new", "from": "base", "rule": {"cap": 6, "paper_capital": 1000 + 100 * i}})
-            self.assertEqual(len(k.shadow.own.active()), variants.MAX_OWN)
-            self.assertIn("at most", k._command({"op": "variant_new", "from": "base", "rule": {"cap": 5}}))
-            self.assertIn("at most", self.new(k, band_lo=0.8))
+            self.assertEqual(len(k.shadow.own.active()), 40)
+            self.assertNotIn("at most", k._command({"op": "variant_new", "from": "base", "rule": {"cap": 5}}) or "")
+            self.assertEqual(len(k.shadow.own.active()), 41)
 
     def test_the_gate_judges_the_new_variants_own_record(self):
         with tempfile.TemporaryDirectory() as d:
@@ -4596,7 +4595,6 @@ class Phone(Rig, unittest.TestCase):
             json.dumps(data)
             rule = scr.vrow("mine")["rule"]
             self.assertEqual(data["from"], "mine")
-            self.assertEqual(data["max_own"], varmod.MAX_OWN)
             self.assertEqual([r["key"] for r in data["rows"]], [s.key for s in varmod.RULE_SETTINGS])
             for r, s in zip(data["rows"], varmod.RULE_SETTINGS):
                 self.assertEqual(r["value"], rule.get(s.name))

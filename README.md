@@ -150,7 +150,7 @@ how big its sizes are now (`sizes ×1.42 now`). Live buys the sizes as set.
 Built-in variants take
 their size and paper start from `config.json`. No variant buys more than the cash it has left: its paper start, plus
 its settled P&L, less what its open entries cost. It buys fewer contracts when that is all it can pay for, and nothing
-when it is out. At most 24 of your own, kept in `variants.json` beside the records. The gate judges each variant on its
+when it is out. As many of your own as you like, kept in `variants.json` beside the records. The gate judges each variant on its
 own record.
 
 <img width="1364" height="668" alt="Editing a variant: a draft with two changes, not saved yet" src="docs/screenshots/12-variant-rule.png" />
@@ -530,6 +530,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-28 | **No cap on variants:** make as many of your own as you like; the old limit of 24 is gone. |
 | 2026-11-28 | **Grows with its purse:** a new variant setting (off by default). On, a variant's paper sizes and limits follow its purse, bigger after wins and smaller after losses. Existing variants are unchanged. |
 | 2026-11-28 | **Favorites on the phone:** the app's variant page has a ♡ button, and the phone, the browser and the terminal share one list of favorites. |
 | 2026-11-28 | **`R` starts a variant over:** same settings, an empty record and the gate from zero; the record so far is kept as an earlier run in `tern report`. On the phone's variant page too. |

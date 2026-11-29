@@ -381,8 +381,7 @@ HELP = [
                  "It never buys more than the cash it has left. Once saved it never changes. Make your own, marked +: (e) there opens "
                  "the highlighted one's settings as a draft, and (s) there saves your changes as a new variant with an empty "
                  "record; the one it came from and its record stay. (space) turns one off or on, (D) deletes one, (r) renames "
-                 "it. At most {max_own} of your "
-                 "own; a deleted one's record stays on file.\n"
+                 "it. Make as many as you like; a deleted one's record stays on file.\n"
                  "Retired, records kept and listed by (tern report):\n"
                  "{retired}"),
     ("LIVE", "(7) Live trades a variant only after its own paper record has {days:g} days of hours "
@@ -2228,7 +2227,7 @@ class Screen:
         caps = (f", {S['cap']:g} a strike an hour" if S.get("cap") else "") + \
             (f", no slot after an hour over {S['max_vol']:g} bp a minute" if S.get("max_vol") else "")
         fill = dict(
-            variant=self.vn(S["variant"]) if S.get("variant") else "base", caps=caps, max_own=varmod.MAX_OWN,
+            variant=self.vn(S["variant"]) if S.get("variant") else "base", caps=caps,
             rule_coins=" ".join(cfgmod.coin(c) for c in S.get("series") or []),
             minutes=", ".join(mins[:-1]) + " and " + mins[-1] if len(mins) > 1 else "".join(mins),
             band=f"{S['band_lo']*100:.0f}-{S['band_hi']*100:.0f}c", spread=f"{S['max_spread']*100:g}",

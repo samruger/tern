@@ -443,7 +443,7 @@ def edit_page(scr, arg) -> dict:
         except (KeyError, TypeError, ValueError):
             about = []
         rows.append(setting_row(scr, f, rule.get(f.name), about or [("text", f.what[:1].upper() + f.what[1:] + ".")]))
-    return {"from": v["name"], "title": scr.vn(v["name"]), "own": bool(v.get("own")), "rows": rows, "max_own": varmod.MAX_OWN}
+    return {"from": v["name"], "title": scr.vn(v["name"]), "own": bool(v.get("own")), "rows": rows}
 
 
 MAKE = {"home": home, "ladder": ladder, "contract": contract, "book": book, "variants": variants, "variant": one_variant,
