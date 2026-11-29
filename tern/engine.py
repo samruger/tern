@@ -249,7 +249,7 @@ class Desk:
         still held (a variant turned off keeps its open entries; live's loss limit needs their prices)."""
         held = {r["event"].split("-", 1)[0] for r in self.shadow.rows} | {t.split("-", 1)[0] for t in self.live.pos}
         return set(shadowmod.all_coins(self.cfg.strategy, self.shadow.own)) | {self.view["series"]} | set(self.web["series"]) | \
-            held & set(cfgmod.SERIES)
+            held & set(cfgmod.ALL_SERIES)
 
     def _reload_cfg(self, now: float | None = None, force: bool = False) -> None:
         """Re-read config.json every 5 s. A record field changed by hand is logged and bumps the settings version."""
@@ -468,7 +468,7 @@ class Desk:
             ms.sort(key=lambda m: m["floor_strike"])
             e["markets"], e["fetched"] = ms, now
             if e["close"] > now:
-                self.rec.snap(series, e["close"], self.spot.fresh(cfgmod.SERIES[series]), ms, now)   # a stale price is no price
+                self.rec.snap(series, e["close"], self.spot.fresh(cfgmod.product(series)), ms, now)   # a stale price is no price
             for m in ms:
                 self.meta.setdefault(m["ticker"], {"event": e["event"], "strike": m["floor_strike"],
                                                    "close": e["close"], "series": series})
@@ -706,7 +706,7 @@ class Desk:
     def vol(self, series: str, now: float) -> float | None:
         """The coin's realized volatility over the last hour (shadow.vol), from the spot feed."""
         with self.spot.lock:
-            mq = self.spot.minute.get(cfgmod.SERIES[series])
+            mq = self.spot.minute.get(cfgmod.product(series))
             rows = list(mq)[-70:] if mq else []
         return shadowmod.vol(rows, now)
 
@@ -1234,13 +1234,13 @@ class Desk:
         self._reload_cfg(now)
         self._read_view()
         wanted = self._wanted()
-        unknown = sorted(wanted - set(cfgmod.SERIES))
+        unknown = sorted(wanted - set(cfgmod.ALL_SERIES))
         if unknown and now - self.last["badseries"] > 60:
             self.last["badseries"] = now
-            self.log(f"config: ignoring unknown series {', '.join(unknown)} (known: {', '.join(cfgmod.SERIES)})", "warn")
+            self.log(f"config: ignoring unknown series {', '.join(unknown)} (known: {', '.join(cfgmod.ALL_SERIES)})", "warn")
         mine = shadowmod.params(self.cfg.live.variant, self.cfg.strategy, self.shadow.own)[5]
-        for s in sorted(wanted & set(cfgmod.SERIES), key=lambda s: (s not in mine, s)):   # the coins live trades first
-            self.spot.want(cfgmod.SERIES[s])
+        for s in sorted(wanted & set(cfgmod.ALL_SERIES), key=lambda s: (s not in mine, s)):   # the coins live trades first
+            self.spot.want(cfgmod.product(s))
             try:
                 self._refresh_event(s)
             except KalshiError as ex:

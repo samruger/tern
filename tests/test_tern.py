@@ -6744,5 +6744,45 @@ class Devices(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["restart", "stop"])
 
 
+
+class Timeframes(Rig, unittest.TestCase):
+    """Every variant on the hourly markets or the 15-minute ones (2026-11-29)."""
+
+    def test_coin_table(self):
+        from tern import config as cfgmod
+        self.assertEqual(cfgmod.coin("KXBTC15M"), "BTC")
+        self.assertEqual(cfgmod.product("KXETH15M"), "ETH-USD")
+        self.assertEqual(cfgmod.product("KXSOLD"), "SOL-USD")
+        self.assertEqual(cfgmod.timeframe_of("KXXRP15M"), "15m")
+        self.assertEqual(cfgmod.timeframe_of("KXXRPD"), "1h")
+        self.assertEqual(cfgmod.series_for("KXBTCD", "15m"), "KXBTC15M")
+        self.assertEqual(cfgmod.series_for("KXBTC15M", "1h"), "KXBTCD")
+        self.assertEqual(cfgmod.series_for("KXBTCD", "1h"), "KXBTCD")
+        self.assertEqual(list(cfgmod.ALL_SERIES), [*cfgmod.SERIES, *cfgmod.SERIES15])
+        self.assertEqual(cfgmod.KRAKEN["BTC"], "XBTUSD")
+
+    def test_a_quarter_counts_toward_the_hour_it_ends_in(self):
+        from tern.shadow import hour_of
+        self.assertEqual(hour_of("KXBTCD-26NOV2910"), "26NOV2910")             # hourly: as before
+        self.assertEqual(hour_of("KXBTC15M-26NOV291000"), "26NOV2910")
+        self.assertEqual(hour_of("KXBTC15M-26NOV291015"), "26NOV2911")
+        self.assertEqual(hour_of("KXETH15M-26NOV291045"), "26NOV2911")
+        self.assertEqual(hour_of("KXBTC15M-26NOV302345"), "26DEC0100")         # the next day, month
+        self.assertEqual(hour_of("KXBTC15M-26DEC312330"), "27JAN0100")         # and year
+
+    def test_the_engine_fetches_the_15m_series_a_variant_trades(self):
+        from unittest import mock
+        from tern import shadow
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k.shadow.own.add({**shadow.rule_of("base", k.cfg, k.shadow.own), "series": ["KXBTC15M"]}, "quarter")
+            fetched = []
+            with mock.patch.object(k, "_refresh_event", side_effect=fetched.append), mock.patch.object(k, "_status"):
+                k.step()
+            self.assertIn("KXBTC15M", fetched)
+            self.assertIn("KXBTCD", fetched)
+            self.assertFalse([l for l in k.logs if "unknown series" in l[2]])
+
+
 if __name__ == "__main__":
     unittest.main()

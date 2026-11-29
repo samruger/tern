@@ -16,12 +16,36 @@ SERIES = {  # Kalshi hourly above/below series -> Coinbase spot product; tab cyc
     "KXSOLD": "SOL-USD",
     "KXXRPD": "XRP-USD",
 }
+SERIES15 = {  # Kalshi 15-minute up/down series (2026-11-29): one market a quarter hour, its strike the price it opened at
+    "KXBTC15M": "BTC-USD",
+    "KXETH15M": "ETH-USD",
+    "KXSOL15M": "SOL-USD",
+    "KXXRP15M": "XRP-USD",
+}
+ALL_SERIES = {**SERIES, **SERIES15}
+KRAKEN = {"BTC": "XBTUSD", "ETH": "ETHUSD", "SOL": "SOLUSD", "XRP": "XRPUSD"}   # the swing signals' candles
 GONE = {"KXBNBD": "BNB-USD", "KXHYPED": "HYPE-USD"}   # traded until 2026-11-24: their records stay, nothing new is bought
+TIMEFRAMES = ("1h", "15m")
 
 
 def coin(series: str) -> str:
-    """BTC for KXBTCD."""
-    return (SERIES.get(series) or GONE.get(series) or series).split("-")[0]
+    """BTC for KXBTCD and KXBTC15M."""
+    return (ALL_SERIES.get(series) or GONE.get(series) or series).split("-")[0]
+
+
+def product(series: str) -> str:
+    """The Coinbase spot product of a series, hourly or 15-minute."""
+    return ALL_SERIES.get(series) or GONE.get(series) or series
+
+
+def timeframe_of(series: str) -> str:
+    return "15m" if series in SERIES15 else "1h"
+
+
+def series_for(series: str, tf: str) -> str:
+    """The same coin's series in timeframe tf (KXBTCD <-> KXBTC15M)."""
+    want = SERIES15 if tf == "15m" else SERIES
+    return next((s for s, p in want.items() if p == product(series)), series)
 
 
 @dataclass

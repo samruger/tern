@@ -178,9 +178,22 @@ def all_minutes(S, own: VariantSet | None = None) -> list:
     return out
 
 
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
+
 def hour_of(event: str) -> str:
-    """The hour an event closes in, without its series: two coins in one hour are one hour."""
-    return event.split("-", 1)[-1]
+    """The hour an event closes in, without its series: two coins in one hour are one hour. A 15-minute event
+    (KXBTC15M-26NOV291015) counts toward the clock hour it ends in (26NOV2911), so a variant's hours mean the same on
+    either timeframe."""
+    code = event.split("-", 1)[-1]
+    m = re.fullmatch(r"(\d\d)([A-Z]{3})(\d\d)(\d\d)(\d\d)", code)
+    if not m or m[2] not in _MONTHS:
+        return code
+    if m[5] == "00":
+        return code[:-2]
+    import datetime as _dt
+    t = _dt.datetime(2000 + int(m[1]), _MONTHS.index(m[2]) + 1, int(m[3]), int(m[4])) + _dt.timedelta(hours=1)
+    return f"{t:%y}{_MONTHS[t.month - 1]}{t:%d%H}"
 
 
 def event_of(ticker: str) -> str:
