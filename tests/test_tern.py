@@ -6957,5 +6957,71 @@ class Signals(unittest.TestCase):
         self.assertEqual(ind.readings(f, "BTC", ["ema@15"], now + 3600), {"ema@15": None})
 
 
+
+def mkt(ticker, bid, ask, bs=50, az=50, strike=100.0):
+    return {"ticker": ticker, "floor_strike": strike, "yes_bid_dollars": f"{bid:.2f}" if bid is not None else None,
+            "yes_ask_dollars": f"{ask:.2f}" if ask is not None else None, "yes_bid_size_fp": str(bs), "yes_ask_size_fp": str(az),
+            "status": "active"}
+
+
+class SwingDecisions(unittest.TestCase):
+    """What a swing variant buys and when it sells: the same functions run paper and live."""
+
+    def rule(self, **kw):
+        from tern import variants as varmod
+        return varmod.full({**OLD_RULE, "style": "swing", **kw})
+
+    def test_direction_needs_enough_signals_and_more_than_the_other_way(self):
+        from tern import swing
+        ids = ["a", "b", "c"]
+        self.assertEqual(swing.direction({"a": 1, "b": 1, "c": -1}, ids, 2), 1)
+        self.assertEqual(swing.direction({"a": -1, "b": -1, "c": 0}, ids, 2), -1)
+        self.assertEqual(swing.direction({"a": 1, "b": -1, "c": 0}, ids, 1), 0)      # one each way
+        self.assertEqual(swing.direction({"a": 1, "b": None, "c": None}, ids, 2), 0)  # missing reads as nothing
+        self.assertEqual(swing.direction({}, ids, 1), 0)
+
+    def test_up_buys_yes_and_down_buys_no_while_cheap(self):
+        from tern import swing
+        r = self.rule(min_price=0.10, max_price=0.40)
+        up = swing.buy([mkt("T1", 0.33, 0.35, az=7)], 1, r)
+        self.assertEqual((up["ticker"], up["side"], up["delta_sign"], up["price"], up["unit"], up["size"]), ("T1", "yes", 1, 0.35, 0.35, 7))
+        down = swing.buy([mkt("T1", 0.66, 0.68, bs=9)], -1, r)                      # NO costs 1 - 0.66
+        self.assertEqual((down["side"], down["delta_sign"], down["price"], round(down["unit"], 2), down["size"]), ("no", -1, 0.66, 0.34, 9))
+        self.assertIsNone(swing.buy([mkt("T1", 0.50, 0.52)], 1, r))                   # too dear
+        self.assertIsNone(swing.buy([mkt("T1", 0.05, 0.07)], 1, r))                   # too cheap
+        self.assertIsNone(swing.buy([mkt("T1", 0.30, None)], 1, r))                   # no ask
+        self.assertIsNone(swing.buy([mkt("T1", 0.33, 0.35)], 0, r))
+
+    def test_on_a_ladder_it_buys_the_strike_nearest_its_max_price(self):
+        from tern import swing
+        r = self.rule(min_price=0.10, max_price=0.40)
+        ms = [mkt("A", 0.08, 0.09), mkt("B", 0.20, 0.22), mkt("C", 0.36, 0.38), mkt("D", 0.55, 0.57)]
+        self.assertEqual(swing.buy(ms, 1, r)["ticker"], "C")
+
+    def test_value_is_what_the_side_sells_for(self):
+        from tern import swing
+        m = mkt("T1", 0.71, 0.74, bs=4, az=6)
+        self.assertEqual(swing.value({"side": "yes"}, m), (0.71, 4.0))
+        v, n = swing.value({"side": "no"}, m)
+        self.assertEqual((round(v, 2), n), (0.26, 6.0))
+        self.assertEqual(swing.value({"side": "yes"}, mkt("T1", None, 0.74)), (None, 0.0))
+        self.assertEqual(swing.value({"side": "yes"}, None), (None, 0.0))
+
+    def test_exits_in_order_target_stop_flip_time(self):
+        from tern import swing
+        r = self.rule(target=0.70, stop=0.15, flip=True, sell_by=2)
+        yes = {"side": "yes", "cost": 0.35}
+        self.assertEqual(swing.exit(yes, mkt("T", 0.72, 0.74), 0, r, 600), "target")
+        self.assertEqual(swing.exit(yes, mkt("T", 0.14, 0.16), 0, r, 600), "stop")
+        self.assertEqual(swing.exit(yes, mkt("T", 0.40, 0.42), -1, r, 600), "flip")
+        self.assertEqual(swing.exit(yes, mkt("T", 0.40, 0.42), 1, r, 600), None)
+        self.assertEqual(swing.exit(yes, mkt("T", 0.40, 0.42), 0, r, 119), "time")
+        self.assertEqual(swing.exit(yes, mkt("T", None, 0.42), -1, r, 60), None)     # nothing to sell into
+        no = {"side": "no", "cost": 0.30}
+        self.assertEqual(swing.exit(no, mkt("T", 0.27, 0.29), 0, r, 600), "target")   # NO sells for 0.71
+        self.assertEqual(swing.exit(no, mkt("T", 0.40, 0.42), 1, r, 600), "flip")
+        self.assertIsNone(swing.exit(yes, mkt("T", 0.14, 0.16), 0, self.rule(stop=None, sell_by=None), 30))
+
+
 if __name__ == "__main__":
     unittest.main()
