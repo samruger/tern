@@ -548,7 +548,7 @@
     function act(cmd, live, then) {
       if (!controls()) return;
       const id = "s" + ++signs;
-      waiting.set(id, { what: cmd.op, then });
+      waiting.set(id, { what: cmd.op, then, at: Date.now() });
       try { TernApp.sign(id, JSON.stringify(cmd), !!live); } catch (e) { waiting.delete(id); say("not sent: the app could not sign it"); }
     }
     window.ternSigned = async (id, body) => {
@@ -831,7 +831,10 @@
 
     const tool = (what, text, cls) => el("button.act", { "data-do": what, cls }, text);
     return {
-      hear, follow, busy: () => !!(asked || drafts.size || waiting.size),     // (nothing a reload would lose)
+      hear, follow, busy: () => {                                        // (nothing a reload would lose)
+        for (const [id, w] of waiting) if (Date.now() - w.at > 120000) waiting.delete(id);   // a signing never answered
+        return !!(asked || drafts.size || waiting.size);
+      },
       rows: rowsOf,
       variant: x => [el("div.tools", {}, tool("fav", x.fav ? "♥ favorite" : "♡ favorite", x.fav ? "fav" : ""), tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("describe", x.about ? "edit description" : "describe"), tool("reset", "start over"),
           x.own ? tool("delete", "delete") : el("div.act.off", {}, "built in")),
@@ -892,7 +895,7 @@
   // ------------------------------------------------------------ talking to tern web
   const store = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) { return null; } };
   let sid = null; try { sid = sessionStorage.getItem("tern-sid"); } catch (e) {}
-  let build = null;                                 // this page's version, as the desk said when it was loaded
+  let build = null, told = null;                   // this page's version, as the desk said when it was loaded; a newer one said
   const prefs = () => { try { return JSON.parse(store("tern-prefs") || "null"); } catch (e) { return null; } };
   let data = null, shown = "", view = null, busy = false, again = null, fails = 0, lastAt = 0, sayT = 0, etag = null;
   const EVERY = { log: 3000, gate: 3000, reports: 4000, report: 3000, themes: 6000, variants: 2000, settings: 2000, edit: 2000, help: 6000 };
@@ -920,7 +923,10 @@
         if (d.look) dress(d.look);
         fails = 0; lastAt = Date.now(); last = d;
         build = build || d.build;
-        if (d.build && d.build !== build && !(controls() && controls().busy())) { location.reload(); return; }   // the desk has a newer page
+        if (d.build && d.build !== build) {                                         // the desk has a newer page
+          if (!(controls() && controls().busy())) { location.reload(); return; }
+          if (told !== d.build) { told = d.build; say("tern has a newer page: it loads once nothing is open or unsaved"); }
+        }
         if (controls() && d.results) controls().hear(d.results);                      // the engine's answers to what this app sent
         if (controls() && d.renamed) controls().follow(d.renamed);                    // (a draft goes with its variant's new name)
         if (leaving) await leaving;
