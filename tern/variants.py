@@ -50,6 +50,8 @@ RULE_SETTINGS = [
             what="contracts it buys per strike per slot"),
     Setting("rule", "max_hour_cost", "most an hour", 5, 2_000, 5,
             what="$ it may put into one coin's hour"),
+    Setting("rule", "grow", "grows with its purse", kind="bool",
+            what="on paper, its sizes and limits scale with its purse (paper start + settled P&L); off: they stay as set"),
     Setting("rule", "max_risk", "most at risk", 5, 10_000, 5, group="LIMITS",
             what="$ of open bets it may have at once, over all its coins"),
     Setting("rule", "max_order", "largest order", 1, 1_000, 1,
@@ -85,6 +87,10 @@ def check(field: str, value, rule: dict):
         if not value:
             raise ValueError(f"at least one of the {r.label} stays on")
         return [x for x in ok if x in value]
+    if r.kind == "bool":
+        if not isinstance(value, bool):
+            raise ValueError(f"{r.label} is on or off")
+        return value
     if r.kind == "cap" and value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
@@ -138,7 +144,7 @@ def as_rule(params: tuple, contracts: float, max_hour_cost: float, limits: tuple
     lo, hi, cap, mins, spread, coins, mvol = params
     return {"band_lo": lo, "band_hi": hi, "minutes": list(mins), "max_spread": spread, "series": list(coins),
             "cap": cap, "max_vol": mvol, "contracts": contracts, "max_hour_cost": max_hour_cost,
-            **dict(zip(LIMITS, limits)), "paper_capital": paper_capital}
+            **dict(zip(LIMITS, limits)), "paper_capital": paper_capital, "grow": False}
 
 
 def same(a: dict, b: dict) -> bool:
@@ -154,7 +160,7 @@ def describe(rule: dict, limits: bool = False) -> str:
         out.append(f"{rule['cap']} a strike")
     if rule.get("max_vol"):
         out.append(f"vol ≤{rule['max_vol']:g}")
-    out.append(f"{rule['contracts']:g}/strike · ${rule['max_hour_cost']:g}/h")
+    out.append(f"{rule['contracts']:g}/strike · ${rule['max_hour_cost']:g}/h" + (" · grows with its purse" if rule.get("grow") else ""))
     if limits:
         out.append(f"risk ${rule['max_risk']:g} · order ${rule['max_order']:g} · day -${rule['day_loss']:g}")
     return " · ".join(out)
@@ -183,6 +189,8 @@ def why_bad(rule) -> str:
         return "its entries a strike is not a count"
     if rule["max_vol"] is not None and not (num(rule["max_vol"]) and rule["max_vol"] > 0):
         return "its most volatility is not a number"
+    if not isinstance(rule["grow"], bool):
+        return "its grows with its purse is not on or off"
     if not all(num(rule[f]) and rule[f] >= 0 for f in FILLED):     # (a size of 0, config.json's only, buys nothing)
         return "its size, limits or paper start is not a number"
     return ""
@@ -195,7 +203,7 @@ def _loaded(key, d, sizes: dict) -> dict | None:
         return None
     if isinstance(d.get("rule"), dict):
         had = all(f in d["rule"] for f in LIMITS)
-        d = {"paper_limits": had, **d, "rule": {**sizes, **d["rule"]}}
+        d = {"paper_limits": had, **d, "rule": {**sizes, "grow": False, **d["rule"]}}   # (grow: from 2026-11-28)
     if why_bad(d.get("rule")):
         return None
     if not isinstance(d.get("deleted", False), bool):

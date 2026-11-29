@@ -141,7 +141,11 @@ def start_of(name: str, cfg: Config, own: VariantSet | None = None) -> float:
 def rule_of(name: str, cfg: Config, own: VariantSet | None = None) -> dict:
     """Everything about how a variant trades (variants.FIELDS), built in or own."""
     S = cfg.strategy
-    return as_rule(params(name, S, own), *size_of(name, S, own), limits_of(name, cfg, own), start_of(name, cfg, own))
+    out = as_rule(params(name, S, own), *size_of(name, S, own), limits_of(name, cfg, own), start_of(name, cfg, own))
+    mine = own.rule(name) if own is not None and name not in VARIANTS else None
+    if mine is not None:
+        out["grow"] = bool(mine.get("grow"))      # (built-in ones never grow)
+    return out
 
 
 def desc_of(name: str, own: VariantSet | None = None) -> str:
@@ -368,6 +372,14 @@ class Shadow:
         return start + sum(a[0] for a in self.agg.get(name, {}).values()) - \
             sum(r["n"] * r["cost"] + r["fee"] for r in self.rows if r["v"] == name)
 
+    def scale(self, name: str, start: float) -> float:
+        """How much a variant's sizes and limits are multiplied by on paper: 1, or with grow on, its purse (paper start plus
+        settled P&L) over its paper start. A purse at or under zero is 0: it buys nothing (and its cash says so too)."""
+        rule = self.own.rule(name) if name not in VARIANTS else None
+        if not rule or not rule.get("grow") or not start or start <= 0:
+            return 1.0
+        return max(0.0, start + sum(a[0] for a in self.agg.get(name, {}).values())) / start
+
     def today(self, name: str, now: float) -> list:
         """[P&L, entries, won] of a variant's hours that have settled since local midnight."""
         t = time.localtime(now)
@@ -402,7 +414,10 @@ class Shadow:
         out = []
         for n in names:
             pnl = sum(a[0] for a in self.agg.get(n, {}).values()) + open_[n]
-            d, limit = self.days.get(n), self.own.rule(n)["day_loss"]
+            rule = self.own.rule(n)
+            d, limit = self.days.get(n), rule["day_loss"]
+            if d is not None and rule.get("grow") and rule["paper_capital"] > 0:   # grows: as its purse was when the day began
+                limit *= max(0.0, rule["paper_capital"] + d[1]) / rule["paper_capital"]
             if d is None or d[0] != today:
                 self.days[n] = [today, round(pnl, 4), False]; self.dirty = True
             elif not d[2] and pnl < d[1] - limit:
@@ -433,6 +448,10 @@ class Shadow:
             if slot not in mins or series not in coins or too_wild(mvol, vol) or self.stopped(name, now):
                 continue
             limits = mine_rule if self.own.paper_limits(name) else None
+            k = self.scale(name, start) if mine_rule is not None else 1.0
+            if k != 1.0:                           # grows with its purse: sizes and limits as its purse is now
+                size, hour = max(1.0, float(int(size * k))), hour * k
+                limits = limits and {**limits, "max_risk": limits["max_risk"] * k, "max_order": limits["max_order"] * k}
             at_risk = sum(r["n"] * r["cost"] for r in self.rows if r["v"] == name) if limits else 0.0
             mine = [r for r in self.rows if r["v"] == name and r["event"] == event]
             spent = sum(r["n"] * r["cost"] + r["fee"] for r in mine)

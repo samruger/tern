@@ -376,6 +376,8 @@ HELP = [
                  "contract and gate show it. Selecting changes nothing that trades.\n"
                  "A variant holds everything about how it trades: its rule, contracts a strike, most an hour, its limits and its paper "
                  "start. Paper and live both keep to its limits (one from before 2026-11-24, and the built-in ones: only live). "
+                 "With grows with its purse on, its paper sizes and limits follow its purse (paper start plus settled P&L): "
+                 "bigger after wins, smaller after losses; live buys them as set. "
                  "It never buys more than the cash it has left. Once saved it never changes. Make your own, marked +: (e) there opens "
                  "the highlighted one's settings as a draft, and (s) there saves your changes as a new variant with an empty "
                  "record; the one it came from and its record stay. (space) turns one off or on, (D) deletes one, (r) renames "
@@ -1402,7 +1404,8 @@ class Screen:
         nm = "+ " + nm if cur.get("own") else nm
         nm = "♥ " + nm if cur["name"] in self.favs else nm
         self.put(gy - 1, x + 2, f"{nm}: ", P(P.c("variant"), bold=True))
-        desc = (cur.get("desc") or "") + (f" · started over {cur['since']}" if cur.get("since") else "")
+        desc = (cur.get("desc") or "") + (f" · sizes ×{cur['scale']:.2f} now" if cur.get("scale") is not None else "") + \
+            (f" · started over {cur['since']}" if cur.get("since") else "")
         self.put(gy - 1, x + 4 + len(nm), desc[:w - 8 - len(nm)], P(WHITE))
         curve = cur.get("curve") or []
         gw = w - 2 - 11

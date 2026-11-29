@@ -1118,6 +1118,8 @@ class Desk:
         out = {"desc": shadowmod.desc_of(name, own), "rule": shadowmod.rule_of(name, cfg, own), "own": name in own.all, "on": name not in own.off,
                "cash": round(shadow.cash(name, shadowmod.start_of(name, cfg, own)), 2),
                "paper_limits": own.paper_limits(name), "stopped": shadow.stopped(name, time.time())}
+        if name in own.all and own.rule(name).get("grow"):   # its sizes now, against its paper start
+            out["scale"] = round(shadow.scale(name, own.rule(name)["paper_capital"]), 3)
         began = shadow.began(name, own.all[name].get("made") if name in own.all else None)
         if began is not None:                    # when its record began: the phone shows how long it has run
             out["began"] = round(began)

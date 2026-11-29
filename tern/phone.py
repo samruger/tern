@@ -308,6 +308,8 @@ def one_variant(scr, arg) -> dict:
         says = describe(rule, v.get("paper_limits", False)).split(" · ")
     except (KeyError, TypeError):                # an engine from before a field was added
         says = []
+    if v.get("scale") is not None:               # grows with its purse: how big its sizes are now
+        says.append(f"sizes ×{v['scale']:.2f} now")
     kind, lines = scr.live_ask(v)
     return {**variant(scr, v), "desc": v.get("desc") or "", "stats": stats, "gate": gate_of(v), "curve": thin(v.get("curve") or []),
             "points": len(v.get("curve") or []), "rule": says, "positions": positions(scr, view), "live_ask": {"kind": kind, "lines": lines},

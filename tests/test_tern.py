@@ -3478,6 +3478,89 @@ class VariantSettingsReview(Rig, unittest.TestCase):
             self.assertEqual(self.desk(d).shadow.own.rule("mine")["contracts"], 5.0)
 
 
+class Grow(Rig, unittest.TestCase):
+    """grows with its purse: a variant's paper sizes and limits follow its paper start plus settled P&L."""
+
+    def bought(self, k, ev, n=9):
+        ms = [{"ticker": f"{ev}-T{i}", "floor_strike": 100.0 + i, "yes_bid_dollars": "0.80", "yes_ask_dollars": "0.81",
+               "yes_bid_size_fp": "500", "yes_ask_size_fp": "500", "status": "active"} for i in range(n)]
+        k.shadow.step(ev, 1000.0, ms, k.cfg.strategy, 1000.0 - 25 * 60 + 1, paper=k.cfg.paper_capital)
+        mine = [r for r in k.shadow.rows if r["v"] == "base-2" and r["event"] == ev]
+        k.shadow.rows = [r for r in k.shadow.rows if r["event"] != ev]
+        return {r["n"] for r in mine}, sum(r["n"] * r["cost"] + r["fee"] for r in mine)
+
+    def test_sizes_follow_the_purse(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.assertIn("new variant", self.new(k, contracts=10, max_hour_cost=100, max_risk=1000, max_order=100, paper_capital=1000, grow=True))
+            n, cost = self.bought(k, "KXBTCD-A")
+            self.assertEqual(n, {10.0}); self.assertLessEqual(cost, 100)
+            k.shadow._count({"v": "base-2", "event": "W", "pnl": 500.0, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "W-T", "side": "yes", "cost": 0.5})   # the purse is $1,500
+            self.assertAlmostEqual(k.shadow.scale("base-2", 1000), 1.5)
+            n, cost = self.bought(k, "KXBTCD-B")
+            self.assertEqual(n, {15.0}); self.assertLessEqual(cost, 150); self.assertGreater(cost, 100)
+            k.shadow._count({"v": "base-2", "event": "L", "pnl": -1100.0, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "L-T", "side": "yes", "cost": 0.5})  # $400
+            n, cost = self.bought(k, "KXBTCD-C")
+            self.assertEqual(n, {4.0}); self.assertLessEqual(cost, 40)
+            k.shadow._count({"v": "base-2", "event": "L2", "pnl": -399.5, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "L2-T", "side": "yes", "cost": 0.5})  # 50 cents left
+            self.assertEqual(self.bought(k, "KXBTCD-D")[1], 0)                # can't pay for even one
+            st = self.status(k)
+            row = next(v for v in st["variants"] if v["name"] == "base-2")
+            self.assertEqual(row["rule"]["grow"], True); self.assertLessEqual(row["scale"], 0.001)
+            self.assertIn("new variant", self.new(k, "base-2", band_lo=0.8))
+            self.assertTrue(k.shadow.own.rule("base-3")["grow"])                # a copy keeps it
+            self.assertIn("grows with its purse", row["desc"])
+            self.assertNotIn("scale", next(v for v in st["variants"] if v["name"] == "base"))
+
+    def test_off_and_old_variants_stay_as_set(self):
+        import json
+        from tern import variants
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.new(k, contracts=10, max_hour_cost=100, paper_capital=1000)
+            k.shadow._count({"v": "base-2", "event": "W", "pnl": 500.0, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "W-T", "side": "yes", "cost": 0.5})
+            self.assertEqual((k.shadow.scale("base-2", 1000), self.bought(k, "KXBTCD-A")[0]), (1.0, {10.0}))
+            path = os.path.join(d, "variants.json")
+            with open(path) as fh:
+                j = json.load(fh)
+            del j["variants"]["base-2"]["rule"]["grow"]                         # a file from before it
+            with open(path, "w") as fh:
+                json.dump(j, fh)
+            again = self.desk(d)
+            self.assertIs(again.shadow.own.rule("base-2")["grow"], False)
+            self.assertEqual(variants.why_bad({**again.shadow.own.rule("base-2"), "grow": "yes"}), "its grows with its purse is not on or off")
+            with self.assertRaises(ValueError):
+                variants.check("grow", 1, again.shadow.own.rule("base-2"))
+            self.assertIn("already has these settings", self.new(again, "base-2", grow=False))
+            self.assertIn("new variant", self.new(again, "base-2", grow=True))   # on: a different variant
+
+    def test_the_day_limit_follows_the_purse_as_the_day_began(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.new(k, contracts=10, max_hour_cost=100, day_loss=100, paper_capital=1000, grow=True)
+            k.shadow._count({"v": "base-2", "event": "W", "pnl": 1000.0, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "W-T", "side": "yes", "cost": 0.5})   # $2,000: limit $200
+            k.shadow.watch({}, 1000.0)
+            k.shadow._count({"v": "base-2", "event": "L", "pnl": -150.0, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "L-T", "side": "yes", "cost": 0.5})
+            self.assertEqual(k.shadow.watch({}, 1001.0), [])                    # not past $200
+            k.shadow._count({"v": "base-2", "event": "L2", "pnl": -60.0, "n": 1, "fee": 0, "close": 1.0, "ts": 1.0, "ticker": "L2-T", "side": "yes", "cost": 0.5})
+            [(name, down, limit)] = k.shadow.watch({}, 1002.0)
+            self.assertEqual((name, round(down), round(limit)), ("base-2", 210, 200))
+
+    def test_the_editor_flips_it_and_explains_it(self):
+        from tern import about
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.open("base")
+            self.row("grow")
+            self.assertIn("grows with its purse", self.text())
+            self.press(" "); self.assertEqual(scr.draft, {"grow": True})
+            self.press(self.curses.KEY_RIGHT); self.assertEqual(scr.draft, {})
+            self.press(10); self.assertEqual(scr.draft, {"grow": True})
+            rule = {**scr.raw["variants"][0]["rule"], "grow": True}
+            self.assertIn("at a $1,500 purse it buys 7 contracts", " ".join(t for _, t in about.rule("grow", rule, {})))
+            self.assertIn("It grows with its purse", " ".join(t for _, t in about.rule("contracts", rule, {})))
+
+
 class CashLimit(Rig, unittest.TestCase):
     """No variant buys more than the cash it has left."""
 

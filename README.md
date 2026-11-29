@@ -109,8 +109,8 @@ Two earlier variants are retired: `stop20` (sell 20¢ under entry) and `arb` (a 
 ### Your own
 
 A variant holds everything about how it trades: band, slots, max spread, coins, entries a strike, most
-volatility, contracts a strike, most an hour, its limits (most at risk, largest order, daily loss limit) and paper start.
-Once saved it never changes, so a record always belongs to one set of settings. The ones you make are marked `+` in the
+volatility, contracts a strike, most an hour, grows with its purse, its limits (most at risk, largest order, daily loss
+limit) and paper start. Once saved it never changes, so a record always belongs to one set of settings. The ones you make are marked `+` in the
 variants box. The editor explains each setting, with examples from the values on screen and what the other variants use.
 
 **Limits.** Paper and live both keep to a variant's limits, so its record is how live would trade. A buy over the largest
@@ -139,6 +139,13 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
 - **No two variants are alike.** A draft with the same settings as a variant in the list (built in or yours, on or
   off) says `same as band80` and `s` won't save it; the engine refuses one from the phone too. Slots and coins in
   another order count as the same. A deleted variant's settings are free again. To start one over, use `R`.
+
+**Grows with its purse.** Off (the default, and every variant from before 2026-11-28), a variant's sizes stay as set.
+On, its purse sets them on paper: contracts a strike, most an hour, most at risk, largest order and the daily loss limit
+are the purse's share of what they are at its paper start (its purse is the paper start plus settled P&L; at least one
+contract). A variant with a $1,000 start and $250 an hour bets $375 an hour at $1,500 and $150 at $600, so it bets
+more after wins and less after losses. The daily loss limit follows the purse as the day began. The variants box says
+how big its sizes are now (`sizes ×1.42 now`). Live buys the sizes as set.
 
 Built-in variants take
 their size and paper start from `config.json`. No variant buys more than the cash it has left: its paper start, plus
@@ -211,7 +218,7 @@ turn it off), and `L` with live's own selected turns it off. Once live:
   not count. Moving live to another variant never skips this: that one needs its own record.
   14, 300 and $0 are the defaults; the settings box (`9`) changes them.
   Set `live.auto_needs_gate` to `false` to skip the gate.
-- **Size:** live buys the variant's own contracts a strike, within its most an hour. Live never falls back to another
+- **Size:** live buys the variant's own contracts a strike, within its most an hour, as set: grows with its purse is paper only. Live never falls back to another
   variant: one that is off or gone enters nothing until you pick one.
 - **Limits:** the variant's most at risk and largest order. Orders that only reduce a position are exempt from both.
 - **Kill switch:** a live loss of the variant's daily loss limit since local
@@ -523,6 +530,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-28 | **Grows with its purse:** a new variant setting (off by default). On, a variant's paper sizes and limits follow its purse, bigger after wins and smaller after losses. Existing variants are unchanged. |
 | 2026-11-28 | **Favorites on the phone:** the app's variant page has a ♡ button, and the phone, the browser and the terminal share one list of favorites. |
 | 2026-11-28 | **`R` starts a variant over:** same settings, an empty record and the gate from zero; the record so far is kept as an earlier run in `tern report`. On the phone's variant page too. |
 | 2026-11-28 | **No duplicate variants:** a new variant can't have the same settings as one already in the list; the draft says which one it matches. `e` then `s` with nothing changed no longer makes a copy. |

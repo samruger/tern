@@ -24,6 +24,13 @@ def _clock(m) -> str:
 def rule(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
     """A variant's setting. r: the draft's values. c: coins' volatility now (vol), and whether the variant the draft starts
     from keeps to its limits on paper (limits) and its name (name)."""
+    out = _rule(key, r, c)
+    if r.get("grow") and key in ("contracts", "max_hour_cost", "max_risk", "max_order", "day_loss"):
+        out.append(("note", "It grows with its purse: this is its size at its paper start, and on paper it moves with the purse."))
+    return out
+
+
+def _rule(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
     T, F, N, H = "text", "fact", "note", "head"
     k, hour, slots, coins = r["contracts"], r["max_hour_cost"], sorted(r["minutes"], reverse=True), r["series"]
     p = min(0.99, max(0.01, (r["band_lo"] + r["band_hi"]) / 2))          # a price in the middle of the band
@@ -123,6 +130,17 @@ def rule(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
         return [(T, "How far it may fall since midnight, settled and open bets together, before it stops. On paper it takes no new "
                     "entries until the next midnight. Live turns off, and stays off until you press L. Open bets settle either way."),
                 (H, "EXAMPLE"), (F, f"{usd(r['day_loss'])} is {few(max(1, round(r['day_loss'] / max(buy + fee, .01))), 'lost buy')} of {few(k, 'contract')} at {cents(p)}.")] + who
+    if key == "grow":
+        start, up, down = r["paper_capital"], r["paper_capital"] * 1.5, r["paper_capital"] * 0.6
+        at = lambda purse: (f"at a {usd(purse)} purse it buys {few(max(1, int(k * purse / start)), 'contract')} a strike, may spend "
+                            f"{usd(hour * purse / start)} on a coin's hour and lose {usd(r['day_loss'] * purse / start)} a day")
+        return [(T, "Off, its sizes stay as set, whatever it has won or lost. On, its purse sets them: its paper start plus what has "
+                    "settled since. Contracts a strike, most an hour, most at risk, largest order and the daily loss limit are all "
+                    "the purse's share of what they are at its paper start, at least one contract."),
+                (T, "After wins it bets more, so wins build on wins. After losses it bets less, so a bad run costs less than it would at "
+                    "full size and the purse is much harder to empty. It wins or loses money faster; it doesn't make a better rule."),
+                (T, "The daily loss limit is set by the purse as the day began. Paper only: live buys the sizes as set."),
+                (H, "EXAMPLE"), (F, f"Its paper start is {usd(start)}: {at(up)}; {at(down)}.")]
     if key == "paper_capital":
         return [(T, "The cash its paper record starts with. Wins add to it and losses take from it, and it never buys more than it has "
                     "left, so a small start can run out."),
