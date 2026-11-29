@@ -1,14 +1,15 @@
 # tern
 
-tern is a trading bot for Kalshi's hourly crypto above-or-below markets (BTC, ETH, SOL, XRP),
-with a btop-style terminal screen: braille charts, a strike ladder, and paper and live books.
-Every trade comes from its rule; there are no manual orders.
+tern is a trading bot for Kalshi's hourly crypto above-or-below markets and 15-minute up/down markets
+(BTC, ETH, SOL, XRP), with a btop-style terminal screen: braille charts, a strike ladder, and paper and live books.
+Every trade comes from a variant's rule; there are no manual orders.
 It paper trades from the start and sends no real order until you arm live.
 
 <img width="1364" height="668" alt="The variants, and the highlighted one's P&L by hour" src="docs/screenshots/02-page2-compare.png" />
 
 - **Paper and live.** Every variant trades on paper all the time. Live is off until you arm it with one of them, and has its own caps, gate and daily loss limit.
 - **Variants.** Ten built-in versions of the rule run side by side on paper, each with its own record. Make your own from the screen: any of their settings, saved as a new variant.
+- **Two kinds, two timeframes.** A favorites variant buys the favorite and holds it to the result; a swing variant buys the side its chart signals point to while it is cheap and sells it at a target, a stop, a flip or a set time. Either kind trades the hourly markets or the 15-minute ones.
 - **Reports.** Every variant's record on one screen, live or saved, a report of every variant for each day, and a weekly one if you want it.
 - **Runs unattended.** The engine is separate from the screen and can run as a systemd service.
 - **Web screen.** The same screen in a browser, view only, with pages of their own for phones.
@@ -73,11 +74,11 @@ line is always at the bottom.
 | Box | What it shows |
 |---|---|
 | status line | paper/live, the variant selected, spot and 1-hour change, the event and its countdown, the rule's next slot, engine health |
-| ¹ spot | Coinbase spot (a BRTI constituent), over 5 minutes, 15 minutes, 1 hour or 24 hours (`c`), with its change, high and low, and the selected strike as a dotted line |
+| ¹ spot | Coinbase spot (a BRTI constituent), over 5 minutes, 15 minutes, 1 hour or 24 hours (`c`), with its change, high and low, and the selected strike as a dotted line; under it, what the swing variants' signals read now |
 | ² contract | the selected strike's YES price this hour, seeded from Kalshi's minute candles, with the rule's band edges marked |
 | ³ ladder | every strike, high to low: bid, ask, probability bar, spread, volume, your position. ★ marks strikes in the rule's band |
-| ⁴ book | the selected variant's money and record, its open positions, and beside them what settled and was filled. `V` switches between paper and live |
-| ⁵ variants | each variant's record and gate progress, ● on the one selected, L on the one live trades, + on the ones you made, and the highlighted one's P&L by hour |
+| ⁴ book | the selected variant's money and record, its open positions (a swing one's with its target and stop), and beside them what settled, was sold and was filled. `V` switches between paper and live |
+| ⁵ variants | each variant's record and gate progress, ● on the one selected, L on the one live trades, + on the ones you made, ⇅ on swing ones, 15m on 15-minute ones, and the highlighted one's P&L by hour |
 | ⁶ log | what the engine did. A slot is one entry, with what each variant bought, and so is an hour settling, with what each won. On its right: the coins, the selected variant's slots, warnings, and every variant's day, which the mouse wheel scrolls |
 | ⁷ gate | what the selected variant still needs to go live, the live caps, and every variant side by side |
 | ⁸ reports | every record: worked out now, a report for each day, or saved |
@@ -109,7 +110,7 @@ Two earlier variants are retired: `stop20` (sell 20¢ under entry) and `arb` (a 
 
 ### Your own
 
-A variant holds everything about how it trades: band, slots, max spread, coins, entries a strike, most
+A variant holds everything about how it trades: its kind and timeframe (below), band, slots, max spread, coins, entries a strike, most
 volatility, contracts a strike, most an hour, grows with its purse, its limits (most at risk, largest order, daily loss
 limit) and paper start. Once saved it never changes, so a record always belongs to one set of settings. The ones you make are marked `+` in the
 variants box. The editor explains each setting, with examples from the values on screen and what the other variants use.
@@ -159,6 +160,64 @@ own record.
 The engine also records what it sees to `runtime/ticks/`: every 5 seconds, each near-the-money strike's
 bid, ask and sizes with spot, plus each hour's results (about 2 MB a day, gzipped). Kalshi keeps only
 minute candles, so this is finer data for testing ideas.
+
+### Timeframes
+
+Every variant has a timeframe. **1 hour** trades the hourly above/below ladders (`KXBTCD` and the others), closing
+on the hour. **15 minutes** trades the 15-minute up/down markets (`KXBTC15M`, `KXETH15M`, `KXSOL15M`, `KXXRP15M`):
+one market a coin each quarter hour, whose strike is the coin's price as the quarter began, settling YES when the
+coin ends at or above it. Fees are worked out the same way. The built-in variants are hourly. Any variant can be
+copied to the other timeframe: `e` on it, change **timeframe**, save. Its coins move to that timeframe's markets, and
+its slots to that timeframe's choices (15 minutes: 12, 10, 8, 5, 3, 2 and 1 minutes before the close; 10, 5 and 3
+to begin with). The engine fetches and records the 15-minute markets a variant trades, as it does the hourly ones.
+
+A quarter hour counts toward the hour it ends in, so a 15-minute variant's hours, `t` and the gate's days mean the
+same as an hourly one's. In the variants box `15m` marks one; the ladder, contract and status line show the selected
+variant's timeframe, and the contract box asks "BTC up from $59,964?" there.
+
+### Swing variants
+
+A variant is one of two kinds. **favorites**, like the built-in ones, buys the favorite at its slots and holds it to
+the result. **swing** trades in and out on chart signals:
+
+- **Signals.** Indicators on Kraken's candles (the charts a trader reads), each at 5, 15, 30 or 60 minutes, closed
+  candles only, each read as up, down or neither. A swing variant picks any of them and how many must agree; more of
+  them must point one way than the other.
+
+  | Signal | Reads up | Reads down |
+  |---|---|---|
+  | bollinger bounce (20, 2σ) | close under the lower band | over the upper band |
+  | bollinger breakout (20, 2σ) | over the upper band | under the lower band |
+  | ichimoku (9, 26, 52) | above the cloud, tenkan over kijun | below it, tenkan under kijun |
+  | rsi reversal (14) | under 30 | over 70 |
+  | rsi trend (14) | over 55 | under 45 |
+  | macd (12, 26, 9) | histogram above 0 and rising | below 0 and falling |
+  | ema trend | EMA 9 over EMA 21 | under it |
+
+- **Buying.** Up buys YES and down buys NO, either way only while that side costs between its **min price** and
+  **max price**. A buy spends its **stake** (as many whole contracts as that pays for, never more than the quote
+  shows, its cash or its limits allow). It holds one position a market at a time, makes at most **buys a market**
+  buys there, and stops buying **stop buying** minutes before the close. On an hourly ladder it buys the strike whose
+  side is priced nearest its max price.
+- **Selling.** At the side's bid (YES's bid, or for NO, 1 minus YES's ask), as many as the bid shows, once the bid
+  reaches its **target**; or at its **stop**; or when its signals agree the other way, with **sell on a flip** on; or
+  **sell by** minutes before the close. With sell by off, what is left is held to the result. With no bid nothing is
+  sold, and the position settles at the close. A sale pays the taker fee too, and counts as a settled entry.
+- **No fresh candles, no buys.** Without fresh candles a swing variant buys nothing; its target, stop and sell by still
+  run. The spot box shows what the signals read now. The 1-minute candles of every coin in use are kept in
+  `runtime/candles/` for later study.
+- **Live.** `L` takes a swing variant live through the same gate. Live sells what that variant bought by the same exits
+  while live is on, even after `L` moves live to another variant, and never sells more than live holds. With live
+  off, nothing is sent and open positions ride to the result.
+
+`⇅` marks a swing variant in the variants box, and its open positions in the book show where they sell (`→70 ✕15`).
+The log says what each one did: `paper: swing bounce bought BTC 15m UP 14 at 35¢ (bollinger bounce 15m ↑ · rsi
+reversal 5m ↑)`, then `sold BTC 15m UP 14 at 72¢ +$4.83 (target)`.
+
+The first start with this version added four variants of your own on BTC 15 minutes, as starting points: `bounce`
+(bollinger bounce 15m and rsi reversal 5m, 10–40¢, target 70¢, stop 15¢), `cloud` (ichimoku 30m and ema trend 15m,
+10–45¢, target 75¢), `trend` (2 of ichimoku 60m, macd 15m and ema trend 60m, 10–40¢, target 70¢, stop 20¢, sells on a
+flip) and `base15` (base on 15 minutes). They are ordinary variants: copy one with `e`, or delete it with `D`.
 
 ## Two weeks on paper
 
@@ -494,7 +553,7 @@ history files that are only ever appended to (`live-trades.jsonl`, `live-curve.j
 the variants' records (`shadow.json`, open entries, and
 `shadow-settled.jsonl`, append-only), `settings-log.jsonl`, `names.json` (display
 names, once something is renamed), `variants.json` (your own variants, and which are off), `dash.json` (the screen's preferences), `favorites.json` (the favorite variants), `ticks/`,
-`tern.log` and `cmd/` (commands from the screen). The live
+`candles/` (the swing signals' 1-minute Kraken candles), `tern.log` and `cmd/` (commands from the screen). The live
 status file and the screen's selection live in tmpfs (`$XDG_RUNTIME_DIR/tern-*`),
 because they are rewritten every second.
 
@@ -508,6 +567,9 @@ because they are rewritten every second.
 | `kalshi.py` | public and signed REST, V2 orders (`/portfolio/events/orders`) |
 | `sign.py` | Ed25519 and RSA-PSS signing, P-256 checking for the app's keys, PEM/DER parsing |
 | `spot.py` | Coinbase ticker and candles |
+| `candles.py` | Kraken candles for the swing signals, fetched only for what a variant reads |
+| `indicators.py` | the swing signals: Bollinger, Ichimoku, RSI, MACD and EMA, read up, down or neither |
+| `swing.py` | what a swing variant buys and when it sells, for paper and live |
 | `shadow.py` | the built-in variants, and every variant's paper record (also each one's gate) |
 | `variants.py` | the variants you make: their settings, names and file |
 | `names.py` | the variants' display names, and the settings log |
@@ -536,6 +598,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | **Swing variants and 15-minute markets:** a variant is now one of two kinds, favorites (as before) or swing, which buys the side its chart signals point to (up buys YES, down buys NO) while it is cheap and sells it at a target, a stop, a flip or a set time. Signals are Bollinger, Ichimoku, RSI, MACD and EMA on Kraken candles, picked from a list. Every variant has a timeframe too: the hourly markets or Kalshi's 15-minute up/down ones. Paper, live, the gate, reports, the screen and the phone take both. Four starter variants (bounce, cloud, trend, base15) were added once. Existing variants and their records are unchanged. |
 | 2026-11-29 | **A report for each day:** the engine writes one for every variant after each day ends, and for every earlier day there are records of; the reports box lists them under DAILY, and today so far is under LIVE. `tern report --day` prints one. On the phone too. |
 | 2026-11-29 | **Every list scrolls:** the log box's list of every variant's day scrolls with the mouse wheel instead of ending in "and N more", and each box's scroll arrows, "N newer ▼" too, sit at the right of their list. |
 | 2026-11-28 | **No cap on variants:** make as many of your own as you like; the old limit of 24 is gone. |

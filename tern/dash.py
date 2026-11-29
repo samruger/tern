@@ -356,8 +356,8 @@ def stop_engine(runtime: str, pid: int | None) -> str:
 # The help's prose (the variant lists in it come from shadow.TABLE and shadow.RETIRED, their only home): (heading, paragraph) pairs, reflowed to the help's width after {braces} are filled
 # from the config in use (help_lines), so numbers are never stale. A line starting with "|" is kept as is.
 HELP = [
-    ("ABOUT", "tern trades Kalshi's hourly crypto above-or-below markets by itself. Every trade comes from the "
-         "rule; there are no manual orders. The engine runs on its own (tern.service) and keeps trading "
+    ("ABOUT", "tern trades Kalshi's hourly crypto above-or-below markets, and the 15-minute up/down ones, by itself. Every "
+         "trade comes from a variant's rule; there are no manual orders. The engine runs on its own (tern.service) and keeps trading "
          "with this screen closed.\n"
          "Kalshi prices long shots too high and favorites too low. With {variant}, the variant selected, the "
                  "rule enters at {minutes} minutes before each "
@@ -374,7 +374,7 @@ HELP = [
                  "{variants}\n"
                  "(5) shows them. Highlight one with ↑↓ and press (enter) to select it, marked ●: the book, ladder, "
                  "contract and gate show it. Selecting changes nothing that trades.\n"
-                 "A variant holds everything about how it trades: its rule, contracts a strike, most an hour, its limits and its paper "
+                 "A variant holds everything about how it trades: its kind and timeframe (SWING), its rule, contracts a strike, most an hour, its limits and its paper "
                  "start. Paper and live both keep to its limits (one from before 2026-11-24, and the built-in ones: only live). "
                  "With grows with its purse on, its paper sizes and limits follow its purse (paper start plus settled P&L): "
                  "bigger after wins, smaller after losses; live buys them as set. "
@@ -384,6 +384,25 @@ HELP = [
                  "it. Make as many as you like; a deleted one's record stays on file.\n"
                  "Retired, records kept and listed by (tern report):\n"
                  "{retired}"),
+    ("SWING", "A variant is one of two kinds. favorites, like the built-in ones, buys the favorite at its slots and holds it to "
+              "the result. swing reads chart signals and trades in and out: when enough of its signals point up it buys YES, "
+              "and when they point down it buys NO, so up buys YES and down buys NO, either way only while that side costs between "
+              "its min and max price. It sells that side at its bid once the bid reaches its target, or at its stop, when its "
+              "signals flip (if sell on a flip is on), or at its sell by minutes before the close; with sell by off it holds "
+              "what is left to the result. A buy spends its stake, as many whole contracts as that pays for and the quote "
+              "shows; it holds one position a market at a time. Its sales pay the taker fee too.\n"
+              "A variant also has a timeframe: 1 hour trades the hourly above/below ladders, 15 minutes the 15-minute up/down "
+              "markets (one market a coin each quarter hour, YES when the coin ends at or above the price the quarter began at). "
+              "Either kind can be either: (e) on one and change its timeframe, and its coins and slots move to that "
+              "timeframe's. In the variants box ⇅ marks a swing variant and 15m a 15-minute one; the ladder and contract "
+              "boxes show the selected variant's timeframe. A quarter hour counts toward the hour it ends in, so its hours "
+              "and the gate mean the same on both.\n"
+              "Signals are indicators on Kraken's candles, each at 5, 15, 30 or 60 minutes, closed candles only, read as up, "
+              "down or neither. With none fresh a swing variant buys nothing, and its exits other than a flip still run. The "
+              "spot box shows what they read now. A variant picks any of:\n"
+              "{signals}\n"
+              "The first start with swing variants added four starter variants of your own, on BTC 15 minutes: bounce, cloud "
+              "and trend (swing) and base15 (base on 15 minutes). (e) copies one into a new one; (D) deletes one."),
     ("LIVE", "(7) Live trades a variant only after its own paper record has {days:g} days of hours "
                  "traded, {entries} settled entries and P&L of ${pnl:g} or more after fees. Hours with the engine or the "
                  "variant off don't count, and moving live to another never skips it: that one needs its own record.\n"
@@ -392,21 +411,26 @@ HELP = [
              "off. It needs KALSHI_KEY_ID and KALSHI_KEY_FILE in "
              "~/.config/tern/kalshi.env. The status line turns red (● LIVE) once Kalshi accepts the key. "
              "{variant} keeps to ${risk:,.0f} at risk at once and ${order:,.0f} an order; a loss of ${day:,.0f} since local midnight "
-             "turns live off and leaves open positions to settle. Every order is immediate-or-cancel. Kalshi "
+             "turns live off and leaves open positions to settle. A swing variant's live buys are sold by its exits while "
+             "live is on, even after (L) moves live to another; with live off they ride to the result. Every order is "
+             "immediate-or-cancel. Kalshi "
              "is the record: its positions overwrite the engine's every 15 seconds."),
 ]
 HELP_WIDTH = 96                                   # the prose wraps here at the widest
 
 # the boxes and the status line: (number, name, what it shows)
 HELP_BOXES = [
-    ("¹", "spot", "the coin's price, with its change, high and low over the span and the strike; (c) cycles the span: 5m 15m 1h 24h"),
-    ("²", "contract", "one strike as a bet (\"BTC above $61,900?\"): YES and NO bid/ask in cents, YES's price this hour on "
+    ("¹", "spot", "the coin's price, with its change, high and low over the span and the strike; (c) cycles the span: 5m 15m 1h 24h; "
+                  "under it, what the swing variants' signals read now (↑ ↓ ·)"),
+    ("²", "contract", "one strike as a bet (\"BTC above $61,900?\", on 15 minutes \"BTC up from $59,964?\"): YES and NO bid/ask in cents, YES's price this hour on "
                       "0-100¢ (◀ now; green/red: where the rule buys YES/NO), and how far it is from being bought. Starts on the nearest ★"),
     ("³", "ladder", "every strike high to low: bid, ask, probability bar, spread, volume and your position; ★ marks the band. "
-                    "↑↓ picks the strike the contract box shows"),
-    ("⁴", "book", "the selected variant's money and record, its open positions, and what settled and was filled; (V) switches paper / live"),
+                    "↑↓ picks the strike the contract box shows. On a 15-minute variant: the quarter hour's one market"),
+    ("⁴", "book", "the selected variant's money and record, its open positions (a swing one's with where it sells: →target ✕stop), "
+                  "and what settled, was sold and was filled; (V) switches paper / live"),
     ("⁵", "variants", "each variant's hours, entries, P&L, ¢ a contract, win rate, t, and gate progress (yellow: still short); "
-                      "● selected, L live's, + one you made, ♥ a favorite (f; favorites stay at the top); the highlighted one's P&L by hour below"),
+                      "● selected, L live's, + one you made, ♥ a favorite (f; favorites stay at the top), ⇅ swing, 15m on the 15-minute "
+                      "markets; the highlighted one's P&L by hour below"),
     ("⁶", "log", "what the engine did, newest at the bottom; scroll back with ↑↓. On its right: the coins, the selected variant's "
                   "slots, warnings, and every variant's day, which the mouse wheel scrolls"),
     ("⁷", "gate", "what the selected variant still needs to go live, caps, and every variant side by side"),
@@ -417,7 +441,8 @@ HELP_BOXES = [
     ("", "tabs", "one box fills the screen; the others are tabs on its top border: their keys show one, (tab) steps through. "
                  "Its own keys are on its bottom border and work only there; the log's are the ones that work everywhere"),
     ("", "status", "bottom row: PAPER or LIVE, the coin's price and 1h change, the hourly event and time to its close, rule "
-                   "ON/off with the next slot (+live when live trades), stale data warnings (usually Wi-Fi), engine ok / stale / down"),
+                   "ON/off with the next slot (swing ON for a swing variant; +live when live trades), stale data warnings (usually "
+                   "Wi-Fi), engine ok / stale / down"),
 ]
 
 # overlay text worth a color: checks, key references like (7), words to type, warnings, paths and names
@@ -2283,7 +2308,8 @@ class Screen:
             risk=R.get("max_risk", 100), order=R.get("max_order", 25), day=R.get("day_loss", 30),
             coins=" ".join(v.split("-")[0] for v in cfgmod.SERIES.values()), paper=((self.vrow(self.variant) or {}).get("rule") or {}).get("paper_capital") or cfgmod.Config().paper_capital,
             variants="\n".join(f"|  {n:<8} {d}" for n, d in shadowmod.DESC.items()),
-            retired="\n".join(f"|  {n:<8} {d}" for n, d in shadowmod.RETIRED.items()))
+            retired="\n".join(f"|  {n:<8} {d}" for n, d in shadowmod.RETIRED.items()),
+            signals="\n".join(f"|  {n:<11} {label}: {what}" for n, label, what in varmod.INDICATORS))
         out: list[tuple[str, list]] = []
         width = max(40, min(HELP_WIDTH, w))
         for title, para in HELP:

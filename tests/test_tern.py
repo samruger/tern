@@ -7513,6 +7513,21 @@ class SwingScreen(Rig, unittest.TestCase):
             status = "".join(scr.s.ch[-1])
             self.assertIn("swing ON", status); self.assertNotIn("slot", status)
 
+    def test_the_help_and_readme_tell_both_kinds_and_timeframes(self):
+        from tern import indicators
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            text = " ".join(" ".join(l if isinstance(l, str) else "".join(t for t, _ in l) for l in ls) for _, ls in scr.help_sections(200))
+            for want in ("SWING", "15-minute up/down", "up buys YES", "down buys NO", "target", "stop", "sell by", "flip", "⇅",
+                         "15m", "Kraken", "starter"):
+                self.assertIn(want, text)
+            for _, label, _ in indicators.INDICATORS:
+                self.assertIn(label, text)
+        readme = open(os.path.join(os.path.dirname(__file__), "..", "README.md")).read()
+        for want in ("### Swing variants", "### Timeframes", "15-minute", "up buys YES", "| 2026-11-29 | **Swing variants"):
+            self.assertIn(want, readme)
+        self.assertFalse([w for w in ("edge", "unproven") if w in readme.split("## Changes")[0].lower().split()])
+
     def test_swing_lines_are_trades_in_the_log(self):
         from tern import dash
         self.assertTrue(dash.TRADE_LINE.match("paper: swing sw bought BTC 15m UP 14 at 35¢ (ema trend 15m ↑)"))
