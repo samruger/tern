@@ -56,6 +56,25 @@ TABLE = [
      "skips slots after a wild hour: rv60 over 7.6 bp/min (from 2026-11-20)"),
 ]
 VARIANTS = {name: p for name, p, _ in TABLE}
+# What each built-in variant does, in plain words: its description until one is written for it (n, or the app).
+ABOUT = {
+    "base": "The rule tern was built on. At 25, 20, 15 and 10 minutes before each hourly close it buys the favorite side "
+            "(YES or NO, whichever costs more) of every BTC strike priced 75-95¢ with a spread of 2¢ or less, at the ask, "
+            "and holds it to the result. Its size and budget are the desk's: 5 contracts a strike, $60 an hour.",
+    "band90": "Base, but only the surest favorites, 90-95¢. A win pays 5-10¢ a contract; a loss costs 90¢ or more.",
+    "cap1": "Base, but it buys a strike at most once an hour: a later slot skips a strike it already holds and looks at "
+            "the others. Added 2026-11-15, after hours lost on strikes bought at every slot.",
+    "band80": "Base, but only favorites at 80-90¢, the middle of base's band.",
+    "late": "Base, but only at the 15 and 10-minute slots, when there is less time left for the price to cross the strike.",
+    "tight1": "Base, but only strikes with a 1¢ spread, so it pays the least over the mid to get in.",
+    "band75": "Base, but only favorites at 75-80¢: the cheapest slice, paying the most when it wins and losing the most "
+              "often. With band80 and band90 it splits base's band in three.",
+    "early": "Base, but only at the 25 and 20-minute slots: the other half of late.",
+    "multi": "Base on every coin at once, BTC, ETH, SOL and XRP, each coin's hour with its own $60 budget. It can put four "
+             "times base's money in, so compare it by ¢ a contract rather than dollars.",
+    "calm": "Base, but it skips a slot when the coin has moved hard over the last hour: one-minute volatility over 7.6 bp a "
+            "minute. Added 2026-11-20, after a day when sharp late moves cost five hours.",
+}
 ORDER = list(VARIANTS)
 DESC = {name: desc for name, _, desc in TABLE}
 # Retired: they no longer trade, their settled rows stay in shadow-settled.jsonl, `tern report` lists them.

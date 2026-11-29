@@ -28,7 +28,7 @@ PHONE = re.compile(r"iPhone|iPod|Android.*\bMobile\b|Windows Phone|Opera Mini")
 # Every key the desk's screen has, and where the app does it (the screen's own KEYS legend is for a keyboard)
 APP_KEYS = [("enter", "a variant \u2192 select"), ("space", "a variant \u2192 on / off"), ("e", "a variant \u2192 edit"),
             ("f", "a variant \u2192 \u2661 favorite"),
-            ("r", "a variant \u2192 rename"), ("R", "a variant \u2192 start over"), ("D", "a variant \u2192 delete"), ("L", "a variant \u2192 go live"),
+            ("r", "a variant \u2192 rename"), ("n", "a variant \u2192 describe"), ("R", "a variant \u2192 start over"), ("D", "a variant \u2192 delete"), ("L", "a variant \u2192 go live"),
             ("C", "the home page \u2192 coin"), ("c", "the chart \u2192 span"), ("V", "the book \u2192 paper / live"),
             ("s", "a report \u2192 save"), ("t", "the themes page \u2192 pick one"), ("T", "the themes page \u2192 pick one"),
             ("P", "settings \u2192 engine")]
@@ -171,7 +171,7 @@ def variant(scr, v: dict) -> dict:
             "ct": f"{v['per_contract'] * 100:+.2f}¢" if v.get("per_contract") is not None else "-",
             "passed": bool((v.get("gate") or {}).get("passed")), "stopped": bool(v.get("stopped")),
             "start": dash.money((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or "",
-            "fav": v["name"] in scr.favs, "ran": ran(v.get("began"))}
+            "fav": v["name"] in scr.favs, "ran": ran(v.get("began")), "about": v.get("about") or ""}
 
 
 def book_view(scr) -> str:

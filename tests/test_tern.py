@@ -2120,7 +2120,7 @@ class Tabs(Rig, unittest.TestCase):
                         self.assertEqual("view only" in w.flash, there, (w.tab, ch))
 
     def test_the_variants_graph_keeps_its_size(self):
-        for H, W, room in ((30, 100, 13), (32, 148, 14), (44, 160, 23)):
+        for H, W, room in ((30, 100, 11), (32, 148, 12), (44, 160, 21)):   # (two lines under it: its description)
             with tempfile.TemporaryDirectory() as d:
                 k, scr = self.setup(d, H, W)
                 self.press("5")
@@ -3104,7 +3104,7 @@ class ScreenVariants(Rig, unittest.TestCase):
             self.assertEqual((k.shadow.own.rule("mine")["band_lo"], k.shadow.own.all["mine"]["from"]), (0.91, "band90"))
             scr.var_sel = "mine"; self.press("e")                              # one of your own too
             self.assertEqual((scr.edit_var, scr.set_value("rule.band_lo")), ("mine", 0.91))
-            self.press(27); self.press("n", "E")                               # there is only e
+            self.press(27); self.press("N", "E")                               # there is only e
             self.assertEqual((scr.overlay, self.cmds()), (None, []))
             self.press("9")                                                    # the settings box is the desk's again
             self.assertIn("days of hours traded", self.text())
@@ -4852,7 +4852,7 @@ class Phone(Rig, unittest.TestCase):
             k, hub = self.hub(d)
             self.new(k, "base", "mine", cap=3); self.sync()
             got, sent = self.browse(hub, d, stub=True, control=True)
-            self.assertEqual(got["buttons"], ["fav", "on", "edit", "rename", "reset", "delete", "live"])
+            self.assertEqual(got["buttons"], ["fav", "on", "edit", "rename", "describe", "reset", "delete", "live"])
             self.assertEqual(got["on"][0], "turn mine off")
             self.assertIn("Turn mine off? No new entries; its open ones settle.", got["on"][1])
             self.assertEqual(got["said"], "the engine says 1")                       # /act's say, then the engine's answer
@@ -4900,6 +4900,43 @@ class Phone(Rig, unittest.TestCase):
         const pre = document.createElement("pre"); pre.id = "out"; pre.textContent = JSON.stringify(out); document.body.append(pre);
       });
     """
+
+    ABOUT = """
+      const wait = async (f, ms = 8000) => { for (let t = 0; t < ms; t += 50) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };
+      const $ = s => document.querySelector(s), open = () => $("#sheet") && !$("#sheet").hidden && $("#sheet h2").textContent;
+      const out = {};
+      window.addEventListener("load", async () => {
+        location.hash = "#/variants";
+        out.list = await wait(() => $('[data-k="mine"]') && $('[data-k="mine"]').textContent);
+        location.hash = "#/variant/mine";
+        out.page = await wait(() => $("p.about") && $("p.about").textContent);
+        out.buttons = [...document.querySelectorAll("[data-do]")].map(b => b.dataset.do);
+        try {
+        const b = await wait(() => $('[data-do="describe"]')); b.click(); await wait(open);
+        const t = $("#sheet textarea.type"); out.had = t.value;
+        t.value = "Buys the surest favorites.\\nNothing else."; t.dispatchEvent(new Event("input", { bubbles: true }));
+        const n = __log.length; $('#sheet [data-ans="yes"]').click(); await wait(() => __log.length > n);
+        } catch (e) { out.error = String(e); }
+        out.log = window.__log || [];
+        const pre = document.createElement("pre"); pre.id = "out"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+      });
+    """
+
+    def test_the_app_shows_and_edits_a_description(self):
+        import shutil
+        if not shutil.which("chromium"):
+            raise unittest.SkipTest("needs chromium")
+        with tempfile.TemporaryDirectory() as d:
+            k, hub = self.hub(d)
+            self.new(k, "base", "mine", cap=3)
+            k._command({"op": "describe", "variant": "mine", "text": "Base, once a strike an hour."}); self.sync()
+            got, sent = self.browse(hub, d, stub=True, control=True, drive=self.ABOUT)
+            self.assertIn("Base, once a strike an hour.", got["list"])
+            self.assertEqual(got["page"], "Base, once a strike an hour.")
+            self.assertEqual(got["had"], "Base, once a strike an hour.")
+            self.assertEqual([c for c, _ in got["log"]], [{"op": "describe", "variant": "mine", "text": "Buys the surest favorites.\nNothing else."}])
+            self.assertIn("described mine", k._command(got["log"][0][0]))
+            self.assertEqual(k.notes.get("mine"), "Buys the surest favorites. Nothing else.")
 
     def test_the_app_makes_a_15_minute_swing_variant(self):
         """In headless chromium: the app's editor switches the timeframe (coins and slots move with it) and the kind (its
@@ -4967,7 +5004,7 @@ class Phone(Rig, unittest.TestCase):
             self.assertEqual(got["rename"], "rename mine")
             self.assertEqual(got["log"], [[{"op": "rename", "variant": "mine", "name": "ours"}, False]])
             self.assertEqual(got["moved"], "#/variant/ours")
-            self.assertEqual(got["buttons"], ["fav", "on", "edit", "rename", "reset", "delete", "live"])     # its own, under its own name
+            self.assertEqual(got["buttons"], ["fav", "on", "edit", "rename", "describe", "reset", "delete", "live"])     # its own, under its own name
             self.assertIn("1 change, not saved", got["draft"])
 
     CUTS = """
@@ -7709,6 +7746,71 @@ class SwingReviewFixes(unittest.TestCase):
                 scr.view_series = None
                 scr.draw(); scr.draw(); scr.draw()
                 self.assertEqual(len(calls), 1)
+
+
+
+class Descriptions(Rig, unittest.TestCase):
+    """Every variant's description: a few plain sentences, kept apart from its settings and record."""
+
+    def test_describe_sets_clears_and_follows_a_rename(self):
+        from tern import names
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.assertIn("described", k._command({"op": "describe", "variant": "base", "text": "  The rule,\n as built. "}))
+            self.assertEqual(names.Notes(d).get("base"), "The rule, as built.")
+            self.new(k, "base", "mine", cap=3)
+            k._command({"op": "describe", "variant": "mine", "text": "Mine."})
+            k._command({"op": "rename", "variant": "mine", "name": "ours"})
+            self.assertEqual(names.Notes(d).get("ours"), "Mine.")
+            self.assertEqual(names.Notes(d).get("mine"), "")
+            self.assertIn("not described", k._command({"op": "describe", "variant": "nope", "text": "x"}))
+            self.assertIn("at most 600", k._command({"op": "describe", "variant": "base", "text": "x" * 601}))
+            k._command({"op": "describe", "variant": "base", "text": ""})
+            self.assertEqual(names.Notes(d).get("base"), "")
+            self.assertEqual(k.shadow.own.rule("ours")["cap"], 3)             # settings untouched
+
+    def test_a_new_variant_says_where_it_came_from(self):
+        from tern import names
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._command({"op": "variant_new", "from": "base", "name": "wider", "rule": {"band_lo": 0.7}})
+            self.assertEqual(names.Notes(d).get("wider"), "Made from base: band low 75¢ → 70¢.")
+
+    def test_the_variants_box_shows_it_and_n_edits_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d, 30, 100)
+            text = "The rule as tern was built on: it buys the favorite side of every BTC strike priced 75 to 95 cents, " \
+                   "at four set minutes before each hourly close, and holds it to the result."
+            k._command({"op": "describe", "variant": "base", "text": text}); self.sync()
+            self.press("5")
+            screen = " ".join(self.text().replace("│", " ").split())
+            self.assertIn("The rule as tern was built on", screen)
+            self.assertIn("holds it to the result.", screen)                 # wrapped, not cut
+            self.assertIn("75-95¢", screen)                                   # its settings line stays
+            self.cmds(); scr.var_sel = "base"; self.press("n")
+            self.assertIn("describe base", self.text())
+            for _ in range(len(text) + 3):
+                scr.key(self.curses.KEY_BACKSPACE)
+            for c in "Short.":
+                scr.key(ord(c))
+            self.press(10)
+            sent = [c for c in self.cmds() if c.get("op") == "describe"]
+            self.assertEqual([(c["variant"], c["text"]) for c in sent], [("base", "Short.")])
+
+    def test_built_in_and_starter_variants_come_described(self):
+        from tern import shadow
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            k._starters(); self.sync()
+            self.assertEqual(scr.vrow("cap1")["about"], shadow.ABOUT["cap1"])
+            self.assertTrue(scr.vrow("bounce")["about"].startswith("Swing on BTC's 15-minute"))
+            self.assertEqual(sorted(shadow.ABOUT), sorted(shadow.ORDER))         # every built-in has one
+
+    def test_the_status_carries_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            k._command({"op": "describe", "variant": "base", "text": "The rule."}); self.sync()
+            self.assertEqual(scr.vrow("base")["about"], "The rule.")
 
 
 if __name__ == "__main__":

@@ -212,6 +212,7 @@ class Desk:
         self.candles = candlesmod.Feed(folder=runtime)   # the swing variants' signals (Kraken); started by run()
         self.closed: dict[str, dict] = {}      # hourly events that have closed and still owe their results
         self.names = namesmod.Names(runtime)   # the built-in variants' display names
+        self.notes = namesmod.Notes(runtime)   # every variant's description
         self.renamed: dict[str, str] = {}      # old key -> new, for the variants of your own renamed since the start: screens follow
         if self.shadow.own.damaged:
             self.log("variants.json has something unreadable in it: those variants are not running", "error")
@@ -918,6 +919,19 @@ class Desk:
                    "max_price": 0.40, "stake": 5.0, "target": 0.70, "stop": 0.20, "flip": True, "sell_by": 1}),
         ("base15", {}),
     ]
+    STARTER_ABOUT = {
+        "bounce": "Swing on BTC's 15-minute up/down market. It buys when Bollinger (15m) and RSI (5m) both read a bounce: up "
+                  "buys YES, down buys NO, while that side costs 10-40¢, $5 a buy. It sells at 70¢, at a 15¢ stop, or a "
+                  "minute before the close.",
+        "cloud": "Swing on BTC's 15-minute up/down market. It buys when the Ichimoku cloud (30m) and the EMA trend (15m) "
+                 "agree on a direction, while that side costs 10-45¢, $5 a buy. It sells at 75¢ or two minutes before the "
+                 "close; it has no stop.",
+        "trend": "Swing on BTC's 15-minute up/down market. It buys when 2 of Ichimoku (60m), MACD (15m) and the EMA trend "
+                 "(60m) agree, while that side costs 10-40¢, $5 a buy. It sells at 70¢, at a 20¢ stop, when its signals "
+                 "turn the other way, or a minute before the close.",
+        "base15": "Base on BTC's 15-minute up/down markets: it buys the favorite at 75-95¢ at 10, 5 and 3 minutes before "
+                  "each quarter hour's close and holds it to the result.",
+    }
 
     def _starters(self) -> None:
         """Once: three swing variants and a 15-minute base on BTC, as if made on the screen, so the new kinds have records
@@ -935,6 +949,7 @@ class Desk:
             except ValueError:
                 key = own.add(rule, "", "base", self.names.shown(), called=name)
             self.slog.append("variant", "base", key, bump=False)
+            self.notes.set(key, self.STARTER_ABOUT.get(name, ""))
             made.append(own.title(key))
         self.starters = 1
         self.shadow.changes += 1
@@ -1105,6 +1120,15 @@ class Desk:
             return msg
         if op == "rename":
             return self._rename(c)
+        if op == "describe":
+            v, own = c.get("variant"), self.shadow.own
+            if not isinstance(v, str) or not (shadowmod.known(v, own) or v in own.all):
+                return f"not described: unknown variant {v!r}"
+            try:
+                text = self.notes.set(v, c.get("text"))
+            except ValueError as ex:
+                return f"not described: {ex}"
+            return f"described {self.vname(v)}" if text else f"description of {self.vname(v)} cleared"
         if op == "note":                             # a line for the log from outside (the app's web side)
             return "".join(x for x in str(c.get("text", "")) if x.isprintable())[:200]
         return f"unknown command {op!r}"
@@ -1180,6 +1204,8 @@ class Desk:
             if v != rule[f]:
                 self.slog.append("rule." + f, rule[f], v, bump=False)
                 what.append(f"{varmod.RULE[f].label} {namesmod.show('rule.' + f, rule[f])} → {namesmod.show('rule.' + f, v)}")
+        self.notes.set(key, f"Made from {self.vname(parent)}: {', '.join(what)}." if what else
+                       f"Made from {self.vname(parent)} with the same settings.")
         return f"new variant {sh.own.title(key)}, from {self.vname(parent)}: {', '.join(what) or 'the same settings'}"
 
     def rules(self) -> dict:
@@ -1240,6 +1266,7 @@ class Desk:
                 if (was, key) == (now, v):
                     return f"{now} keeps its name"
                 sh.rekey(v, key)                 # the settled file first: if that fails, nothing has moved
+                self.notes.rekey(v, key)
                 self.slog.rekey(v, key)
                 for run in sh.runs(v):           # and its earlier runs (R) go with it
                     sh.rekey(run, key + run[len(v):]); self.slog.rekey(run, key + run[len(v):])
@@ -1335,7 +1362,9 @@ class Desk:
                     "trades": latest(b.trades)}
         gate = gate or self.gate()
         shadow = self.shadow.summary()
-        variants = [{**r, **self._vinfo(r["name"], self.cfg, self.shadow), "live": r["name"] == self.cfg.live.variant,
+        variants = [{**r, **self._vinfo(r["name"], self.cfg, self.shadow),
+                     "about": self.notes.get(r["name"]) or shadowmod.ABOUT.get(r["name"], ""),
+                     "live": r["name"] == self.cfg.live.variant,
                      "today": self.shadow.today(r["name"], now), "gate": self.checks(r["name"], r)} for r in shadow]
 
         def strat(name: str) -> dict:

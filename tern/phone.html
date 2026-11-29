@@ -141,7 +141,9 @@
   #sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #sheet .two .act { margin-top: 14px; }
   #sheet .pick { margin: 12px 0 4px; flex-wrap: wrap; } #sheet .pick button { flex: 1 0 auto; background: var(--bg); } #sheet .pick button.on { background: var(--c); }
   #sheet input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 0 12px; width: 100%; margin-top: 10px; }
-  #sheet input:focus { outline: 2px solid var(--c); outline-offset: 0; }
+  #sheet input:focus, #sheet textarea:focus { outline: 2px solid var(--c); outline-offset: 0; }
+  #sheet textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; min-height: 9em; padding: 10px 12px; width: 100%; margin-top: 10px; box-sizing: border-box; resize: vertical; }
+  p.about { margin: 6px 0 4px; color: var(--text); }
   .step { display: grid; grid-template-columns: 52px 1fr 52px; gap: 8px; margin: 12px 0 4px; }
   .step button { min-height: 48px; border-radius: 6px; background: var(--bg); color: var(--key); font-weight: 700; font-size: 22px; text-align: center; }
   #sheet .step input { margin: 0; text-align: center; font-weight: 700; }
@@ -405,13 +407,14 @@
       if (sort === "today") list.sort((a, b) => b.today - a.today);
       return [title("variants", el("small", {}, `${x.rows.length}`)), pick("sort", [["list", "as listed"], ["pnl", "by P&L"], ["today", "by today"]], sort),
         x.rows.length ? rows(...list.map(v => el("a.row", { "data-k": v.name, href: "#/variant/" + encodeURIComponent(v.name) },
-          el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥")), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
+          el("div.grow", {}, el("span.trim", {}, v.selected && el("span.up", { "aria-label": "selected" }, "● "), el("b", { style: { color: v.on ? "var(--variant)" : "var(--grey)" } }, v.title), v.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥")), v.about && el("div.sub.trim", {}, v.about), el("div.sub", {}, `win ${v.win}  t ${v.t}`), el("div", { style: { display: "flex", gap: "4px", "flex-wrap": "wrap" } }, tags(v).slice(1))),
           spark("s-" + v.name, v.curve),
           el("div.num", { style: { "min-width": "8em" } }, el("b", { cls: v.role }, v.pnl), el("div.sub", { cls: v.today ? role(v.today) : "" }, "today " + usd(v.today, true)), v.ran && el("div.sub", {}, "running " + v.ran))))) : none("Waiting for the engine.")];
     },
     variant(d, x) {
       if (x.none) return [back("variants", "variants"), none(x.none[0].toUpperCase() + x.none.slice(1) + ".")];
-      return [back("variants", "variants"), title(x.title, x.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥"), ...tags(x)), x.desc && !x.own && el("p.quiet", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
+      return [back("variants", "variants"), title(x.title, x.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥"), ...tags(x)),
+        x.about ? el("p.about", {}, x.about) : el("p.quiet", {}, "No description yet."), x.desc && el("p.quiet.small", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
         chart("variant", "tall", plus(x.curve, `P&L over its last ${x.points} hours`), `P&L ${x.pnl}`), stats(x.stats.slice(1)),
         x.selected ? el("div.act.off", {}, "selected: the book and gate show it") : el("button.act", { "data-set": "variant", "data-v": x.name }, "Select " + x.title),
         el("p.quiet.small", { style: { "margin-top": "8px" } }, "Selecting changes what you see here, nothing that trades."), controls() && controls().variant(x),
@@ -559,7 +562,7 @@
         });
         sheet.addEventListener("input", e => {
           const c = controls();
-          if (c && asked && e.target.matches("input.type")) asked.buf = e.target.value;
+          if (c && asked && e.target.matches(".type")) asked.buf = e.target.value;
         });
         sheet.addEventListener("change", e => {
           const c = controls();
@@ -577,7 +580,7 @@
       asked = q; q.buf = q.buf || "";                       // (the same one: its view and its yes read what the steppers set)
       if (first) { history.pushState({ sheet: 1 }, ""); sheet.hidden = false; document.body.style.overflow = "hidden"; }
       draw();
-      const i = sheet.querySelector("input.type");
+      const i = sheet.querySelector(".type");
       if (i) { i.value = asked.buf; i.focus(); }
     }
     function draw() {
@@ -585,6 +588,7 @@
       const line = t => typeof t !== "string" ? t : !t ? el("p.gap") : t.startsWith("  ") ? el("p.in", {}, t.trim()) : el("p", {}, t);
       const lines = v.lines.reduce((a, t) => { const i = a.length - 1; if (typeof t === "string" && typeof a[i] === "string" && a[i].endsWith(",")) a[i] += " " + t; else a.push(t); return a; }, []);   // (the desk's lines broken at a comma, as one)
       const box = el("div.box", { style: { "--c": `var(--${v.color || "warn"})` } }, el("h2", {}, v.title), lines.map(line),
+        v.type === "text" ? el("textarea.type", { "aria-label": "description", maxlength: v.max || 600, rows: 6 }) :
         v.type && el("input.type", { "aria-label": v.type === "live" ? "type live" : "name", maxlength: v.max || 12, autocomplete: "off", autocapitalize: "none", spellcheck: "false", enterkeyhint: "done" }),
         v.does && el("p.quiet.small", { style: { "margin-top": "10px" } }, `yes ${v.does} · no doesn't`),
         el("div.two", {}, el("button.act.no", { "data-ans": "no" }, "no"), el("button.act", { "data-ans": "yes", cls: v.color === "dn" ? "red" : "" }, "yes")));
@@ -665,6 +669,11 @@
           [`Only what the screen calls it changes: its record, the gate and tern report keep it as ${variant}.`, `An empty name names it ${variant} again.`]),
           "", `new variant name, up to ${NAME_MAX} characters:`],
         yes: t => { const name = t.trim(); act({ op: "rename", variant, name }); } });
+    }
+    function describe(x) {
+      ask({ title: `describe ${x.title}`, color: "variant", type: "text", max: 600, buf: x.about || "", kept: "description kept",
+        lines: ["What it does, in a few plain sentences. Its settings and record stay as they are."],
+        yes: t => act({ op: "describe", variant: x.name, text: (t || "").trim() }) });
     }
     function remove(x) {
       const name = x.title, variant = x.name;
@@ -778,7 +787,7 @@
     // a tap on one of them, in the page or in the question
     function press(b) {
       const x = data, v = b.dataset.v, row = () => (x.groups ? x.groups.flatMap(z => z.rows) : x.kinds ? rowsOf(x) : x.rows || []).find(r => r.key === v);
-      const DO = { on: turn, rename, reset, fav: x => act({ op: "favorite", variant: x.name, on: !x.fav }), delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
+      const DO = { on: turn, rename, describe, reset, fav: x => act({ op: "favorite", variant: x.name, on: !x.fav }), delete: remove, live, engine, keep, discard, edit: () => { location.hash = "#/edit/" + encodeURIComponent(x.name); },
         save: () => act({ op: "report_save", report: x.id }), change: () => row() && change(row()), rule: () => row() && setRule(x, row()), nudge: () => nudge(b), chip: () => chip(b),
         choose: () => choose(b) };
       if (DO[b.dataset.do] && (asked ? b.closest("#sheet") : !b.closest("#sheet"))) DO[b.dataset.do](x);
@@ -793,7 +802,7 @@
     return {
       hear, follow, busy: () => !!(asked || drafts.size || waiting.size),     // (nothing a reload would lose)
       rows: rowsOf,
-      variant: x => [el("div.tools", {}, tool("fav", x.fav ? "♥ favorite" : "♡ favorite", x.fav ? "fav" : ""), tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("reset", "start over"),
+      variant: x => [el("div.tools", {}, tool("fav", x.fav ? "♥ favorite" : "♡ favorite", x.fav ? "fav" : ""), tool("on", x.on ? "turn off" : "turn on"), tool("edit", "edit"), tool("rename", "rename"), tool("describe", x.about ? "edit description" : "describe"), tool("reset", "start over"),
           x.own ? tool("delete", "delete") : el("div.act.off", {}, "built in")),
         tool("live", x.live_ask.kind === "off" ? "live off" : x.live_ask.kind === "move" ? "move live here" : "go live", "red")],
       report: x => x.id.startsWith("saved:") ? null : tool("save", "save this report"),

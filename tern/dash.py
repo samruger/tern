@@ -499,6 +499,7 @@ HELP_KEYS = [
                 ("space", "turn it on / off (asks y)"),
                 ("D", "delete it, if it is one you made"),
                 ("r", "rename it: its record takes the new name"),
+                ("n", "describe it: what it does, in plain words"),
                 ("R", "start it over: an empty record, the gate from"),
                 ("", "zero; tern report keeps the old run (asks y)")]),
      ("trade", [("L", "live: on with the selected variant, off, or"),
@@ -598,7 +599,7 @@ PANEL_KEYS = {
     "ladder": lambda s: [("C", "oin"), ("↑↓", " strike")],
     "book": lambda s: [("V", "iew"), ("L", "ive"), "↑↓"],
     "edit": lambda s: [("↑↓", " pick"), ("←→", " step"), ("enter", " type"), ("s", "ave as new"), ("esc", " discard")],
-    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("space", " on/off"), ("r", "ename"), ("R", "eset"), ("D", "elete"), ("L", "ive"), "↑↓"],
+    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("space", " on/off"), ("r", "ename"), ("n", "ote"), ("R", "eset"), ("D", "elete"), ("L", "ive"), "↑↓"],
     "log": lambda s: [("t", "heme ", s.P.name), ("P", "ause" if s.alive else " start"), ("q", "uit"), "↑↓"],
     "gate": lambda s: [("L", "ive"), "↑↓"],
     "reports": lambda s: ([] if s.rep_sel.startswith("saved:") else [("s", "ave")]) + [("↑↓", " pick"), ("PgUp PgDn", " scroll")],
@@ -610,7 +611,7 @@ PANEL_KEYS = {
 
 # the keys that are some boxes' alone, and work only there (settings' own, and a variant's editor's, come first in key());
 # the rest, the log's t P q among them, work on every box
-KEYS_ON = {**dict.fromkeys("\n\r reDfR", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
+KEYS_ON = {**dict.fromkeys("\n\r reDfRn", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
            "L": ("book", "variants", "gate"), "s": ("reports",)}
 
 
@@ -1421,7 +1422,10 @@ class Screen:
         # the rows that fit, moved so the highlighted one shows.
         gh = h * 3 // 10
         gy = y + h - 3 - gh
-        self.var_rows = rows = gy - y - 4
+        about = (next(v for v in vs if v["name"] == self.var_sel).get("about") or "").strip()
+        told = textwrap.wrap(about, max(20, w - 6))          # its description, two lines at most, under its settings
+        told = told[:1] + [told[1][:max(0, w - 7)] + ("…" if len(told) > 2 else "")] if len(told) > 2 else told
+        self.var_rows = rows = gy - y - 4 - 2              # (the two lines are kept whether it has one or not)
         si = names.index(self.var_sel)
         self.var_top = max(0, min(self.var_top, len(vs) - rows))
         if si < self.var_top:
@@ -1483,10 +1487,13 @@ class Screen:
         nm = cur["name"] if self.vn(cur["name"]) == cur["name"] else f"{self.vn(cur['name'])} ({cur['name']})"
         nm = "+ " + nm if cur.get("own") else nm
         nm = "♥ " + nm if cur["name"] in self.favs else nm
-        self.put(gy - 1, x + 2, f"{nm}: ", P(P.c("variant"), bold=True))
+        ny = gy - 3
+        self.put(ny, x + 2, f"{nm}: ", P(P.c("variant"), bold=True))
         desc = (cur.get("desc") or "") + (f" · sizes ×{cur['scale']:.2f} now" if cur.get("scale") is not None else "") + \
             (f" · started over {cur['since']}" if cur.get("since") else "")
-        self.put(gy - 1, x + 4 + len(nm), desc[:w - 8 - len(nm)], P(WHITE))
+        self.put(ny, x + 4 + len(nm), desc[:w - 8 - len(nm)], P(self.P.grey if told else WHITE))
+        for i, line in enumerate(told):
+            self.put(ny + 1 + i, x + 4, line, P(WHITE))
         curve = cur.get("curve") or []
         gw = w - 2 - 11
         if len(curve) >= 2:
@@ -1726,6 +1733,24 @@ class Screen:
 
     def armed(self) -> bool:
         return bool(self.raw.get("live_enabled") or self.raw.get("mode") == "live")
+
+    def describe_ask(self) -> None:
+        """n: describe the highlighted variant, in a few plain sentences (its settings stay as they are)."""
+        v = self.var_sel
+        row = self.vrow(v)
+        if row is None:
+            self.say("no variants from the engine yet"); return
+        if "about" not in row:
+            self.say("the engine running is older than this screen: restart it (P, P)"); return
+        self.modal = {"type": "describe", "title": f"describe {self.vn(v)}", "color": CYAN, "buf": row.get("about") or "",
+                      "max": namesmod.Notes.MAX, "target": {"variant": v},
+                      "head": ["What it does, in a few plain sentences. Its settings and record stay as they are.",
+                               f"Up to {namesmod.Notes.MAX} characters · enter saves · esc keeps it · ctrl+u clears", ""]}
+        self.modal["lines"] = self.describe_lines(self.modal)
+
+    @staticmethod
+    def describe_lines(m: dict) -> list:
+        return m["head"] + textwrap.wrap("> " + m["buf"] + "▏", 76, drop_whitespace=False)
 
     def rename_ask(self) -> None:
         """r: rename the highlighted variant."""
@@ -3186,23 +3211,29 @@ class Screen:
                 else:
                     self.say("kept")
                 return True
-            if m.get("type") in ("rename", "vname"):
+            if m.get("type") in ("rename", "vname", "describe"):
                 if ch in (10, 13, curses.KEY_ENTER):
-                    if m["type"] == "vname":
+                    if m["type"] == "describe":
+                        self.send(op="describe", text=m["buf"].strip(), **m["target"])
+                    elif m["type"] == "vname":
                         cid = self.send(name=m["buf"].strip(), **m["cmd"])
                         self.var_new = {"cid": cid, "variant": m["cmd"]["from"], "draft": m["cmd"]["rule"]} if cid else None
                     else:
                         self.send(op="rename", name=m["buf"].strip(), **m["target"])
                     return True
                 if ch == 27:
-                    self.say("not saved yet: the draft is still open" if m["type"] == "vname" else "name kept"); return True
+                    self.say("not saved yet: the draft is still open" if m["type"] == "vname" else
+                             "description kept" if m["type"] == "describe" else "name kept"); return True
                 if ch in (curses.KEY_BACKSPACE, 127, 8):
                     m["buf"] = m["buf"][:-1]
                 elif ch == 21:                   # ctrl+u: clear the line
                     m["buf"] = ""
                 elif 32 <= ch < 127 and len(m["buf"]) < m["max"]:
                     m["buf"] += chr(ch)
-                m["lines"][-1] = "> " + m["buf"]
+                if m["type"] == "describe":
+                    m["lines"] = self.describe_lines(m)
+                else:
+                    m["lines"][-1] = "> " + m["buf"]
                 self.modal = m
                 return True
             if m.get("type") in ("arm", "setlive", "livecmd"):
@@ -3295,6 +3326,8 @@ class Screen:
             self.variant_key(ch)
         elif ch == ord("r"):
             self.rename_ask()
+        elif ch == ord("n"):
+            self.describe_ask()
         elif ch == ord("f"):
             self.favorite()
         elif ch == ord("R"):

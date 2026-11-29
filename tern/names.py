@@ -214,3 +214,46 @@ class Names:
             self.variants[name] = to
         self.save()
         return was, to
+
+
+class Notes:
+    """runtime/notes.json: {"about": {variant key: a few plain sentences on what it does}}. Kept apart from the rules: a
+    description changes no setting and no record, and is not part of what makes two variants the same."""
+    FILE = "notes.json"
+    MAX = 600
+
+    def __init__(self, runtime: str):
+        self.path = os.path.join(runtime, self.FILE)
+        self.about: dict[str, str] = {}
+        try:
+            with open(self.path) as fh:
+                d = json.load(fh)
+            got = d.get("about") if isinstance(d, dict) else None
+            self.about = {k: v for k, v in got.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(got, dict) else {}
+        except (OSError, ValueError):
+            pass
+
+    def get(self, name: str) -> str:
+        return self.about.get(name, "")
+
+    def set(self, name: str, text) -> str:
+        """Its description, whitespace collapsed and printable only; empty clears it. ValueError when too long."""
+        text = " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
+        if len(text) > self.MAX:
+            raise ValueError(f"a description is at most {self.MAX} characters")
+        if text:
+            self.about[name] = text
+        else:
+            self.about.pop(name, None)
+        self._save()
+        return text
+
+    def rekey(self, old: str, new: str) -> None:
+        if old in self.about and old != new:
+            self.about[new] = self.about.pop(old)
+            self._save()
+
+    def _save(self) -> None:
+        with open(self.path + ".tmp", "w") as fh:
+            json.dump({"about": self.about}, fh, indent=1)
+        os.replace(self.path + ".tmp", self.path)

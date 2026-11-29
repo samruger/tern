@@ -247,7 +247,7 @@ class WebScreen(dash.Screen):
 
 
 # the engine ops an app may send, and the fields each keeps (what the screen sends for it)
-ENGINE_OPS = {"live": ("on", "variant"), "variant_new": ("from", "name", "rule"), "rename": ("variant", "name"),
+ENGINE_OPS = {"live": ("on", "variant"), "variant_new": ("from", "name", "rule"), "rename": ("variant", "name"), "describe": ("variant", "text"),
               "variant_delete": ("variant",), "variant_on": ("variant", "on"), "reset": ("variant",), "set": ("key", "value")}
 RESULT_KEEP = 60.0
 

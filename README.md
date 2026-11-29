@@ -130,6 +130,10 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
 - **`space` turns one off or on**, built in or your own. Off, it takes no new entries, open ones settle, and the hours
   don't count.
 - **`D` deletes one of yours** (it asks `y`). If it bought anything its record stays on file and open entries settle.
+- **`n` describes one**: a few plain sentences on what it does, up to 600 characters. The variants box shows it under
+  the highlighted one's settings, and the app shows it on the variant's page (with an edit button) and under its name in
+  the list. It changes no setting and no record; a rename takes it along. The built-in ones come described, a new one
+  starts with what it was made from and what changed, and the descriptions are kept in `runtime/notes.json`.
 - **`r` renames one** (up to 12 characters). One of yours takes the new name everywhere: its record, the gate,
   `config.json`, the settings log, `tern report` and the variants made from it, so the old name is left nowhere, and a
   copy made from it later is called after the new name. A built-in one only looks renamed (empty gives its own name
@@ -598,6 +602,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | **Descriptions:** every variant has a few plain sentences on what it does, shown in the variants box and on the app's variant pages and list. `n` (or the app's describe button) edits one; it changes no setting or record. All current variants were described. |
 | 2026-11-29 | **Swing variants and 15-minute markets:** a variant is now one of two kinds, favorites (as before) or swing, which buys the side its chart signals point to (up buys YES, down buys NO) while it is cheap and sells it at a target, a stop, a flip or a set time. Signals are Bollinger, Ichimoku, RSI, MACD and EMA on Kraken candles, picked from a list. Every variant has a timeframe too: the hourly markets or Kalshi's 15-minute up/down ones. Paper, live, the gate, reports, the screen and the phone take both. Four starter variants (bounce, cloud, trend, base15) were added once. Existing variants and their records are unchanged. |
 | 2026-11-29 | **A report for each day:** the engine writes one for every variant after each day ends, and for every earlier day there are records of; the reports box lists them under DAILY, and today so far is under LIVE. `tern report --day` prints one. On the phone too. |
 | 2026-11-29 | **Every list scrolls:** the log box's list of every variant's day scrolls with the mouse wheel instead of ending in "and N more", and each box's scroll arrows, "N newer ▼" too, sit at the right of their list. |
