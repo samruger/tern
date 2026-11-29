@@ -7630,6 +7630,34 @@ class SwingReviewFixes(unittest.TestCase):
     def text_of(self, scr):
         return "\n".join("".join(r) for r in scr.s.ch)
 
+    def test_a_buy_sold_in_parts_is_one_fill_in_the_book(self):
+        from tern.book import taker_fee
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingPaper(); sh = t.make(d)
+            t.step(sh, 0.33, 0.35, 9_000.0)
+            t.step(sh, 0.72, 0.74, 9_300.0, bs=5)                              # 5 of 14 sold
+            v = sh.view("sw", sh.summary(["sw"])[0], {}, {}, 1000.0)
+            fills = [x for x in v["trades"] if x["kind"] == "fill"]
+            self.assertEqual([(f["delta"], round(f["fee"], 4)) for f in fills], [(14.0, round(taker_fee(14, 0.35), 4))])
+            t.step(sh, 0.75, 0.77, 9_310.0)                                    # the rest
+            v = sh.view("sw", sh.summary(["sw"])[0], {}, {}, 1000.0)
+            self.assertEqual([f["delta"] for f in v["trades"] if f["kind"] == "fill"], [14.0])
+            self.assertEqual(len([x for x in v["trades"] if x["kind"] == "settle"]), 2)   # two sales, one buy
+
+    def test_the_log_boxs_headings_fit_its_right_side(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingScreen("test_nothing_runs_past_a_box"); k, scr = t.setup(d, 30, 100)
+            scr.st["variants"] = [dict(name="a-long-name", today=(1.0, 2, 1), open=0, rule={})]
+            k.log("Wi-Fi is out of date", "warn"); t.sync(); scr.read = lambda: None
+            scr.st["variants"] = [dict(name="a-long-name", today=(1.0, 2, 1), open=0, rule={})]
+            w = scr.log_side(100) - 4
+            heads = ["".join(x for x, _ in l) for l in scr.log_summary(w)[0] if l and l[0][0].isupper() and l[0][0].isalpha()]
+            self.assertTrue(heads)
+            for h in heads:
+                self.assertLessEqual(len(h), w, h)
+            self.assertIn("TODAY  since midnight, best first", heads)
+
     def test_readings_are_worked_out_once_a_candle(self):
         from unittest import mock
         from tern import candles, indicators as ind

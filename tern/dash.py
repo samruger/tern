@@ -2048,7 +2048,12 @@ class Screen:
         """The right of the log box: the coins, the selected variant's slots and what has come up, then every variant's
         day, the rows that scroll."""
         P, st, now = self.P, self.st, time.time()
-        head = lambda t, note="": [(t, P(P.c("head"), bold=True)), (note, P(P.grey))]
+        def head(t: str, note: str = "", short: str = "") -> list:
+            """A heading and its note; a narrow box gets the short note, else the note cut at a word."""
+            if len(t) + len(note) > w:
+                note = short if short and len(t) + len(short) <= w else \
+                    (note[:max(0, w - len(t)) + 1].rsplit(" ", 1)[0] if len(t) < w else "")
+            return [(t, P(P.c("head"), bold=True)), (note, P(P.grey))]
         out: list = [head("COINS", "  price · 1 hour · moves")]
         for series, prod in cfgmod.SERIES.items():
             sp = (st.get("spot") or {}).get(prod) or {}
@@ -2070,12 +2075,14 @@ class Screen:
                 done = m * 60 >= left
                 line += [(f":{60 - m:02g} " if 0 < m < 60 else f"{m:g}m ", P(P.c("slot"), bold=m == nxt)),
                          ("✓  " if done else f"in {clock(left - m * 60)}  " if m == nxt else "   ", P(GREEN if done else WHITE if m == nxt else P.grey))]
-            out += [[], head("SLOTS", f"  {self.vn(self.variant)} · the hour closes in {clock(left)}"), line]
+            out += [[], head("SLOTS", f"  {self.vn(self.variant)} · the hour closes in {clock(left)}",
+                             f"  {self.vn(self.variant)} · closes in {clock(left)}"), line]
         t = time.localtime(now)
         start = now - (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec)
         bad = [l for l in st.get("logs") or [] if l[0] >= start and l[1] in ("warn", "error")]
         if bad:
-            out += [[], head("WARNINGS", f"  {len(bad)} since midnight · the last at {time.strftime('%H:%M', time.localtime(bad[-1][0]))}")]
+            last = time.strftime('%H:%M', time.localtime(bad[-1][0]))
+            out += [[], head("WARNINGS", f"  {len(bad)} since midnight · the last at {last}", f"  {len(bad)} today · last {last}")]
             out += [[(x, P(YELLOW))] for x in textwrap.wrap(bad[-1][2], max(10, w))[:2]]
         rows, today = [(v, v["today"]) for v in st.get("variants") or [] if v.get("today") and (v["today"][1] or v.get("open"))], []
         if rows:
@@ -2083,7 +2090,7 @@ class Screen:
             most = max([abs(d[0]) for _, d in rows] + [0.01])
             nw = max(7, *(len(self.vn(v["name"])) for v, _ in rows))
             bar = max(0, w - nw - 31)
-            out += [[], head("TODAY", "  settled since midnight, best first"),
+            out += [[], head("TODAY", "  settled since midnight, best first", "  since midnight, best first"),
                     [(f"{'variant':<{nw}} {'P&L':>9} {'won':>9} {'open':>5}", P(P.grey, bold=True))]]
             for v, (pnl, entries, won) in rows:
                 on = v["name"] == self.variant

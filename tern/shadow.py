@@ -695,11 +695,19 @@ class Shadow:
         cash = start + rec["pnl"] - open_cost - open_fee
         trades = []
         done = list(self.recent.get(name, ()))
+        bought: dict = {}                              # a swing buy sold in parts is one fill: its parts share ts
         for r in done + [r for r in self.rows if r["v"] == name]:
             q = r["n"] if r["side"] == "yes" else -r["n"]
             fee_in = r["fee"] - (r.get("fee_out") or 0.0)    # a sold swing row's fee is both; its sale has the second
+            key = (r["ticker"], r["ts"], r["side"]) if r.get("kind") == "swing" else None
+            if key in bought:
+                f = bought[key]
+                f.update(delta=f["delta"] + q, fee=f["fee"] + fee_in, realized=f["realized"] - fee_in)
+                continue
             trades.append({"kind": "fill", "ticker": r["ticker"], "delta": q, "ts": r["ts"], "fee": fee_in,
                            "price": r["cost"] if q > 0 else 1 - r["cost"], "realized": -fee_in})
+            if key:
+                bought[key] = trades[-1]
         for r in done:
             q = r["n"] if r["side"] == "yes" else -r["n"]
             void = r.get("exit") == "void"
