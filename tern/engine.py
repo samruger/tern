@@ -21,6 +21,8 @@ from .book import Book, latest, limited, taker_fee
 from .kalshi import Kalshi, KalshiError, quote
 from .record import Recorder
 from . import merge as mergemod
+from . import candles as candlesmod
+from . import indicators as indmod
 from . import names as namesmod
 from . import reports as reportsmod
 from . import shadow as shadowmod
@@ -206,6 +208,7 @@ class Desk:
         self.shadow = Shadow(runtime, self.cfg.taker_fee)
         self._load_state()
         self.rec = Recorder(runtime)
+        self.candles = candlesmod.Feed(folder=runtime)   # the swing variants' signals (Kraken); started by run()
         self.closed: dict[str, dict] = {}      # hourly events that have closed and still owe their results
         self.names = namesmod.Names(runtime)   # the built-in variants' display names
         self.renamed: dict[str, str] = {}      # old key -> new, for the variants of your own renamed since the start: screens follow
@@ -815,18 +818,38 @@ class Desk:
         return {"variant": var, "checks": checks, "passed": all(c["ok"] for c in checks)}
 
     # ------------------------------------------------------------ shadow variants and the recorder
+    def _swing_rules(self) -> dict:
+        """The swing variants that are on, and their rules."""
+        own = self.shadow.own
+        return {n: own.rule(n) for n in shadowmod.running(own) if shadowmod.style_of(n, own) == "swing"}
+
+    def _swing_wants(self) -> None:
+        """The candles the swing variants read, for the feed to fetch (and no others)."""
+        self.candles.wants(indmod.wanted(self._swing_rules().values()))
+
+    def readings(self, now: float) -> dict:
+        """coin -> signal -> reading, for the signals some swing variant reads (None: candles not fresh)."""
+        rules = self._swing_rules().values()
+        ids = sorted({s for r in rules for s in r["signals"]})
+        return {c: indmod.readings(self.candles, c, ids, now) for c in sorted({cfgmod.coin(s) for r in rules for s in r["series"]})}
+
     def _shadow(self) -> None:
         now = time.time()
         for name, down, limit in self.shadow.watch(self._mids(), now):
             self.log(f"paper: {self.vname(name)} is down ${down:,.2f} today, past its daily loss limit ${limit:,.2f}: "
                      "no new entries until midnight", "warn")
-        for series in shadowmod.all_coins(self.cfg.strategy, self.shadow.own):
+        held = {r["event"].split("-", 1)[0] for r in self.shadow.rows if r.get("kind") == "swing"}
+        reads = None
+        for series in [*shadowmod.all_coins(self.cfg.strategy, self.shadow.own), *sorted(held)]:
             e = self.events.get(series)
             if e and e["markets"] and now - e["fetched"] <= 10 and e["close"] > now and e.get("shadowed") != e["fetched"]:
                 e["shadowed"] = e["fetched"]
                 v = self.vol(series, now)
                 for note in self.shadow.step(e["event"], e["close"], e["markets"], self.cfg.strategy, now,
                                              vol=v, sv=self.slog.sv, paper=self.cfg.paper_capital):
+                    self.log(note)
+                reads = self.readings(now) if reads is None else reads
+                for note in self.shadow.swing_step(e["event"], e["close"], e["markets"], now, reads, sv=self.slog.sv):
                     self.log(note)
         for ev, c in list(self.closed.items()):
             late = now > c["close"] + 1800
@@ -1262,6 +1285,7 @@ class Desk:
             self.live.mark_curve(self.live.equity(self._mids()), now)
         if now - self.last["save"] >= 5:
             self.last["save"] = now; self._save_state()
+        self._swing_wants()
         if now - self.last["daily"] >= 60:
             self.last["daily"] = now; self._daily(now)
         self._status(gate)
@@ -1288,6 +1312,7 @@ class Desk:
         signal.signal(signal.SIGTERM, stop)          # systemctl stop / restart
         signal.signal(signal.SIGINT, stop)           # Ctrl-C on `tern run`
         self.spot.start()
+        self.candles.start()
         self.log(f"engine started (pid {os.getpid()}), mode paper{' — live armed, authenticating' if self.cfg.live.enabled else ''}")
         try:
             while not self.stopping:

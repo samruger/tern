@@ -7023,5 +7023,150 @@ class SwingDecisions(unittest.TestCase):
         self.assertIsNone(swing.exit(yes, mkt("T", 0.14, 0.16), 0, self.rule(stop=None, sell_by=None), 30))
 
 
+
+class SwingPaper(unittest.TestCase):
+    """Swing variants on paper: buys at the ask, sales at the bid, real fees both ways, never more than the quote."""
+    EV, T = "KXBTC15M-26NOV291015", "KXBTC15M-26NOV291015-15"
+    UP = {"BTC": {"bb_bounce@15": 1, "rsi_rev@5": 1}}
+
+    def make(self, d, **kw):
+        from tern import shadow, variants as varmod
+        sh = shadow.Shadow(d)
+        rule = varmod.retimed(varmod.full({**OLD_RULE, "style": "swing", "stake": 5.0, "max_price": 0.40, "min_price": 0.10,
+                                           "target": 0.70, "stop": 0.15, "sell_by": 1, "buy_until": 3, **kw}), "15m")
+        rule.update({k: v for k, v in kw.items() if k in ("buy_until", "sell_by")})
+        sh.own.add(rule, "sw")
+        return sh
+
+    def step(self, sh, bid, ask, now, bs=50, az=50, readings=None, close=10_000.0):
+        return sh.swing_step(self.EV, close, [mkt(self.T, bid, ask, bs, az)], now, self.UP if readings is None else readings)
+
+    def mine(self, sh):
+        return [r for r in sh.rows if r["v"] == "sw"]
+
+    def test_it_buys_the_side_its_signals_point_to_at_the_ask(self):
+        from tern.book import taker_fee
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            notes = self.step(sh, 0.33, 0.35, 9_000.0)
+            [r] = self.mine(sh)
+            self.assertEqual((r["side"], r["n"], r["cost"], r["ticker"]), ("yes", 14.0, 0.35, self.T))   # $5 / 35¢
+            self.assertAlmostEqual(r["fee"], taker_fee(14, 0.35))
+            self.assertEqual(r["why"], {"bb_bounce@15": 1, "rsi_rev@5": 1})
+            self.assertEqual(notes, ["paper: swing sw bought BTC 15m UP 14 at 35¢ (bollinger bounce 15m ↑ · rsi reversal 5m ↑)"])
+            self.step(sh, 0.33, 0.35, 9_010.0)
+            self.assertEqual(len(self.mine(sh)), 1)                            # one position at a time
+
+    def test_down_buys_no_and_the_quote_limits_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.66, 0.68, 9_000.0, bs=6, readings={"BTC": {"bb_bounce@15": -1, "rsi_rev@5": -1}})
+            [r] = self.mine(sh)
+            self.assertEqual((r["side"], r["n"], round(r["cost"], 2)), ("no", 6.0, 0.34))
+
+    def test_no_buy_without_fresh_signals_or_late_in_the_period(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.33, 0.35, 9_000.0, readings={"BTC": {"bb_bounce@15": None, "rsi_rev@5": None}})
+            self.step(sh, 0.33, 0.35, 9_000.0, readings={})
+            self.step(sh, 0.33, 0.35, 10_000.0 - 170)                          # under 3 minutes left
+            self.assertEqual(self.mine(sh), [])
+
+    def test_the_favorites_step_leaves_swing_variants_alone(self):
+        from tern.config import Config
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            sh.step(self.EV, 10_000.0, [mkt(self.T, 0.80, 0.81)], Config().strategy, 10_000.0 - 300)
+            self.assertEqual(self.mine(sh), [])
+
+    def test_a_target_sale_counts_both_fees_and_is_a_settled_entry(self):
+        from tern.book import taker_fee
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.33, 0.35, 9_000.0)
+            notes = self.step(sh, 0.72, 0.74, 9_300.0, readings={})            # exits run without signals
+            self.assertEqual(self.mine(sh), [])
+            pnl = 14 * (0.72 - 0.35) - taker_fee(14, 0.35) - taker_fee(14, 0.72)
+            [row] = [json.loads(l) for l in open(os.path.join(d, "shadow-settled.jsonl"))]
+            self.assertAlmostEqual(row["pnl"], round(pnl, 4))
+            self.assertEqual((row["exit"], row["out"]), ("target", 0.72))
+            self.assertAlmostEqual(row["fee"], taker_fee(14, 0.35) + taker_fee(14, 0.72))
+            self.assertEqual(notes, [f"paper: swing sw sold BTC 15m UP 14 at 72¢ +${pnl:,.2f} (target)"])
+            rec = sh.summary(["sw"])[0]
+            self.assertEqual((rec["entries"], round(rec["pnl"], 2), rec["hours"]), (1, round(pnl, 2), 1))
+            v = sh.view("sw", rec, {}, {}, 1000.0)
+            self.assertEqual([t["result"] for t in v["trades"] if t["kind"] == "settle"], ["sold"])
+            self.step(sh, 0.33, 0.35, 9_400.0)
+            self.assertEqual(self.mine(sh), [])                                # one buy a market (entries 1)
+
+    def test_a_sale_the_bid_cannot_take_whole_is_finished_later_and_survives_a_restart(self):
+        from tern import shadow
+        from tern.book import taker_fee
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.33, 0.35, 9_000.0)
+            self.step(sh, 0.72, 0.74, 9_300.0, bs=5)
+            [r] = self.mine(sh)
+            self.assertEqual(r["n"], 9.0)
+            self.assertAlmostEqual(r["fee"], taker_fee(14, 0.35) * 9 / 14)
+            sh.save()
+            again = shadow.Shadow(d)
+            self.assertEqual([x["n"] for x in again.rows if x["v"] == "sw"], [9.0])   # the rest is still open
+            self.step(again, 0.75, 0.77, 9_310.0)
+            self.assertEqual([x for x in again.rows if x["v"] == "sw"], [])
+            self.assertEqual(again.summary(["sw"])[0]["entries"], 2)
+
+    def test_no_bid_no_sale_and_it_settles_at_the_close(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.33, 0.35, 9_000.0)
+            self.step(sh, None, 0.12, 9_990.0)                                 # sell by is due but nothing bids
+            self.assertEqual(len(self.mine(sh)), 1)
+            sh.settle({self.T: False}, 10_100.0)
+            self.assertEqual(self.mine(sh), [])
+            self.assertLess(sh.summary(["sw"])[0]["pnl"], -4.9)
+
+    def test_stop_and_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d, entries=2)
+            self.step(sh, 0.33, 0.35, 9_000.0)
+            self.step(sh, 0.15, 0.17, 9_100.0)
+            self.step(sh, 0.30, 0.32, 9_200.0)                                 # buys again: two a market
+            self.step(sh, 0.40, 0.42, 10_000.0 - 50)                           # under a minute left: sold
+            exits = [json.loads(l)["exit"] for l in open(os.path.join(d, "shadow-settled.jsonl"))]
+            self.assertEqual(exits, ["stop", "time"])
+            self.step(sh, 0.30, 0.32, 9_300.0)
+            self.assertEqual(self.mine(sh), [])
+
+    def test_the_engine_runs_swing_variants_on_its_candles(self):
+        import time
+        from tern import candles, shadow, variants as varmod
+        with tempfile.TemporaryDirectory() as d:
+            k = Rig().desk(d)
+            rule = varmod.retimed(varmod.full({**OLD_RULE, "style": "swing", "signals": ["ema@15"], "agree": 1}), "15m")
+            k.shadow.own.add(rule, "sw")
+            now = time.time()
+            close = now + 600
+            k.events["KXBTC15M"] = {"event": "KXBTC15M-26NOV291015", "title": "", "close": close, "fetched": now,
+                                    "markets": [mkt("KXBTC15M-26NOV291015-15", 0.33, 0.35)]}
+            rising = [100 + i for i in range(100)]
+            k.candles = candles.Feed(fetch=lambda pair, m: candles_of(rising, m, now - now % (m * 60)), folder=None)
+            k._swing_wants()
+            self.assertEqual(k.candles.want, {("BTC", 15)})
+            k.candles.poll(now)
+            k._shadow()
+            [r] = [r for r in k.shadow.rows if r["v"] == "sw"]
+            self.assertEqual((r["side"], r["why"]), ("yes", {"ema@15": 1}))
+            self.assertTrue([l for l in k.logs if "paper: swing sw bought BTC 15m UP" in l[2]])
+
+    def test_a_variant_turned_off_still_sells_what_it_holds(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.33, 0.35, 9_000.0)
+            sh.own.turn("sw", False)
+            self.step(sh, 0.72, 0.74, 9_300.0)
+            self.assertEqual(self.mine(sh), [])
+
+
 if __name__ == "__main__":
     unittest.main()

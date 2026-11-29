@@ -18,8 +18,10 @@ import re
 import time
 from collections import deque
 
+from . import swing as swingmod
 from .book import afford, latest, limited, taker_fee
-from .config import SERIES, Config
+from .config import SERIES, Config, coin, timeframe_of
+from .indicators import label as signal_label
 from .strategy import due_slot, signals
 from .variants import LIMITS, VariantSet, as_rule, describe, full
 
@@ -152,6 +154,10 @@ def rule_of(name: str, cfg: Config, own: VariantSet | None = None) -> dict:
     return out
 
 
+ARROW = {1: "↑", -1: "↓", 0: "·"}
+SOLD = ("target", "stop", "flip", "time")           # a swing row's exits before the close
+
+
 def style_of(name: str, own: VariantSet | None = None) -> str:
     """fav (the favorites rule, held to the result) or swing (signals in, target, stop, flip or time out)."""
     mine = own.rule(name) if own is not None and name not in VARIANTS else None
@@ -232,6 +238,7 @@ class Shadow:
         self.rows: list[dict] = []                 # open entries
         self.slots: dict[str, list] = {}           # event -> slots taken
         self.days: dict[str, list] = {}            # variant -> [local date, its P&L as the day began, past its daily loss limit]
+        self.buys: dict[str, dict] = {}            # event -> swing variant -> buys it has made there
         self.agg: dict[str, dict[str, list]] = {}  # variant -> event -> [pnl, contracts, entries, wins, stops]
         self.by_sv: dict[tuple, dict[str, list]] = {}   # (variant, settings version) -> event -> the same
         self.closes: dict[str, float] = {}         # event -> close time, to order the hours
@@ -248,6 +255,9 @@ class Shadow:
             rows, slots = (d.get("rows"), d.get("slots")) if isinstance(d, dict) else (None, None)
             self.rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
             self.slots = slots if isinstance(slots, dict) else {}
+            buys = d.get("buys") if isinstance(d, dict) else None
+            self.buys = {e: {n: k for n, k in v.items() if isinstance(k, int)} for e, v in buys.items()
+                         if isinstance(v, dict)} if isinstance(buys, dict) else {}
             days = d.get("days") if isinstance(d, dict) else None
             self.days = {k: v for k, v in days.items() if isinstance(v, list) and len(v) == 3 and isinstance(v[0], str) and
                          isinstance(v[1], (int, float)) and isinstance(v[2], bool)} if isinstance(days, dict) else {}
@@ -275,7 +285,7 @@ class Shadow:
 
     @staticmethod
     def _key(r: dict) -> tuple:
-        return (r.get("v"), r.get("ticker"), r.get("ticker2"), r.get("ts"), r.get("slot"))
+        return (r.get("v"), r.get("ticker"), r.get("ticker2"), r.get("ts"), r.get("slot"), r.get("part"))
 
     # ------------------------------------------------------------ bookkeeping
     def _count(self, r: dict) -> None:
@@ -304,7 +314,7 @@ class Shadow:
         if not self.dirty:
             return
         with open(self.open_path + ".tmp", "w") as fh:
-            json.dump({"rows": self.rows, "slots": self.slots, "days": self.days}, fh, separators=(",", ":"))
+            json.dump({"rows": self.rows, "slots": self.slots, "days": self.days, "buys": self.buys}, fh, separators=(",", ":"))
         os.replace(self.open_path + ".tmp", self.open_path)
         self.dirty = False
 
@@ -463,6 +473,8 @@ class Shadow:
         series = event.split("-", 1)[0]
         bought: dict[str, list] = {}               # variant -> [strikes, contracts, what they cost]
         for name in running(self.own):
+            if style_of(name, self.own) == "swing":   # (swing_step runs those)
+                continue
             lo, hi, cap, mins, spread, coins, mvol = params(name, S, self.own)
             size, hour = size_of(name, S, self.own)
             mine_rule = self.own.rule(name) if name not in VARIANTS else None
@@ -504,6 +516,86 @@ class Shadow:
                 b[0] += 1; b[1] += n; b[2] += n * unit
         return [f"paper: {slot}m slot on {event} bought · " +
                 " · ".join(f"{n} {k} ({c:g} for ${cost:,.2f})" for n, (k, c, cost) in bought.items())] if bought else []
+
+    def swing_step(self, event: str, close: float, markets: list[dict], now: float, readings: dict,
+                   sv: int | None = None, paper: float | None = None) -> list[str]:
+        """The swing variants on one fresh snapshot of an event: what they hold there is sold when its exit says (target,
+        stop, flip, time), whether or not the variant is still on; then each one on buys the side its signals point to.
+        readings: coin -> signal -> +1, -1, 0 or None (not fresh). Returns lines for the log."""
+        series = event.split("-", 1)[0]
+        c, tf, tau = coin(series), timeframe_of(series), close - now
+        self.closes[event] = close
+        rd = readings.get(c) or {}
+        by_ticker = {m["ticker"]: m for m in markets}
+        out: list[str] = []
+        for r in [r for r in self.rows if r["event"] == event and r.get("kind") == "swing"]:
+            rule = self.own.rule(r["v"])
+            if rule is None or r not in self.rows:
+                continue
+            why = swingmod.exit(r, by_ticker.get(r["ticker"]), swingmod.direction(rd, rule["signals"], rule["agree"]), rule, tau)
+            if why:
+                note = self._sell(r, by_ticker[r["ticker"]], why, now, f"{c} {tf}")
+                if note:
+                    out.append(note)
+        for name in running(self.own):
+            rule = self.own.rule(name) if name not in VARIANTS else None
+            if not rule or rule.get("style") != "swing" or series not in rule["series"]:
+                continue
+            if tau <= rule["buy_until"] * 60 or self.stopped(name, now):
+                continue
+            if any(r["v"] == name and r["event"] == event for r in self.rows):
+                continue                               # one position at a time
+            if self.buys.get(event, {}).get(name, 0) >= rule["entries"]:
+                continue
+            d = swingmod.direction(rd, rule["signals"], rule["agree"])
+            s = swingmod.buy(markets, d, rule)
+            if s is None:
+                continue
+            start = rule["paper_capital"]
+            k = self.scale(name, start)
+            unit, stake = s["unit"], rule["stake"] * k
+            n = float(int(min(stake / max(unit, 1e-6) + 1e-9, s["size"])))
+            if self.own.paper_limits(name):
+                at_risk = sum(r["n"] * r["cost"] for r in self.rows if r["v"] == name)
+                n = limited(n, unit, at_risk, rule["max_risk"] * k, rule["max_order"] * k)
+            n = afford(n, unit, s["price"], self.cash(name, start), self.rate)
+            if n < 1:
+                continue
+            fee = self._fee(n, s["price"])
+            self.rows.append({"v": name, "ts": now, "event": event, "close": close, "ticker": s["ticker"], "side": s["side"],
+                              "n": n, "cost": unit, "fee": fee, "slot": None, "kind": "swing", "pnl": None,
+                              "why": {sid: rd.get(sid) for sid in rule["signals"]}, **({} if sv is None else {"sv": sv})})
+            self.buys.setdefault(event, {})[name] = self.buys.get(event, {}).get(name, 0) + 1
+            self.dirty = True; self.changes += 1
+            arrows = " · ".join(f"{signal_label(sid)} {ARROW.get(rd.get(sid), '·')}" for sid in rule["signals"])
+            out.append(f"paper: swing {name} bought {c} {tf} {'UP' if s['side'] == 'yes' else 'DOWN'} {n:g} at "
+                       f"{unit * 100:.0f}¢ ({arrows})")
+        for e in [e for e in self.buys if self.closes.get(e, now) < now - 3600]:
+            del self.buys[e]                           # an hour after its close nothing can buy there again
+        return out
+
+    def _sell(self, r: dict, market: dict, why: str, now: float, where: str) -> str | None:
+        """Sell a swing row at the side's bid, as many as the bid takes; the rest stays open, with its share of the
+        entry fee. Returns the log line, or None when nothing could be sold."""
+        v, size = swingmod.value(r, market)
+        k = float(int(min(r["n"], size)))
+        if v is None or k < 1:
+            return None
+        fee_out = self._fee(k, v)
+        if k < r["n"]:                                 # a part: its own key, so a restart keeps the rest open
+            part = {**r, "n": k, "fee": r["fee"] * k / r["n"], "part": r.get("parts", 0) + 1}
+            r.update(n=r["n"] - k, fee=r["fee"] - part["fee"], parts=part["part"])
+            self.dirty = True; self.changes += 1
+        else:
+            part = r
+            self.rows.remove(r)
+        fee_in = part["fee"]
+        pnl = k * (v - part["cost"]) - fee_in - fee_out
+        part["fee"] = fee_in + fee_out
+        self._close(part, pnl, exit=why, out=round(v, 4), out_ts=now, fee_out=round(fee_out, 4))
+        side = "UP" if r["side"] == "yes" else "DOWN"
+        return (f"paper: swing {r['v']} sold {where} {side} {k:g} at {v * 100:.0f}¢ "
+                f"{'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} ({why})")
 
     # ------------------------------------------------------------ settlement
     def pending(self, now: float) -> dict[str, float]:
@@ -610,7 +702,7 @@ class Shadow:
             won = r["pnl"] + r["fee"] > 0
             trades.append({"kind": "settle", "ticker": r["ticker"], "delta": -q, "ts": r.get("close") or r["ts"],
                            "realized": r["pnl"] + r["fee"],  # the fee shows on the fill, as in the book
-                           "result": "void" if void else ("yes" if won == (q > 0) else "no")})
+                           "result": "void" if void else "sold" if r.get("exit") in SOLD else ("yes" if won == (q > 0) else "no")})
         trades.sort(key=lambda t: (t["ts"], t["kind"] == "settle"))
         curve = [round(start + c, 2) for c in rec.get("curve") or []]
         return {"cash": cash, "equity": cash + mark, "start": start, "realized": rec["pnl"],
