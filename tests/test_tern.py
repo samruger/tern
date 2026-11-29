@@ -7331,5 +7331,126 @@ class SwingLive(unittest.TestCase):
             self.assertEqual(again.swing_live[self.T]["v"], "sw")
 
 
+
+class SwingScreen(Rig, unittest.TestCase):
+    """The screen and the phone with swing and 15-minute variants."""
+
+    def add(self, k, name="sw", style="swing", tf="15m"):
+        from tern import shadow, variants as varmod
+        rule = varmod.retimed({**shadow.rule_of("base", k.cfg, k.shadow.own), "style": style, "signals": ["ema@15"], "agree": 1}, tf)
+        k.shadow.own.add(rule, name)
+        self.sync()
+
+    def edit(self, scr, name):
+        scr.var_sel = name
+        self.press("5", "e")
+
+    def test_the_editor_shows_the_rows_of_the_variants_kind(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.add(k)
+            self.edit(scr, "sw")
+            text = self.text()
+            for want in ("KIND", "SIGNALS", "BUY", "SELL", "max price", "target", "sell by", "ema trend 15m"):
+                self.assertIn(want, text)
+            self.assertNotIn("band low", text)
+            self.press(27); self.edit(scr, "base")
+            self.assertIn("band low", self.text()); self.assertNotIn("target", self.text())
+
+    def test_the_timeframe_moves_the_coins_and_slots(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.edit(scr, "base")
+            scr.set_sel = [r.name for r in scr.set_rows()].index("timeframe")
+            self.press(self.curses.KEY_RIGHT)
+            self.assertEqual((scr.draft["timeframe"], scr.draft["series"], scr.draft["minutes"]), ("15m", ["KXBTC15M"], [10, 5, 3]))
+            self.assertIn(" BTC ", self.text())
+            self.press(self.curses.KEY_RIGHT)                                  # and back: nothing changed
+            self.assertEqual(scr.draft, {})
+
+    def test_signals_are_a_grid_to_toggle(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.add(k)
+            self.edit(scr, "sw")
+            rows = [r.name for r in scr.set_rows()]
+            scr.set_sel = rows.index("signals")
+            from tern import indicators
+            ids = list(indicators.SIGNALS)
+            scr.set_sub = ids.index("macd@15")
+            self.press(" ")
+            self.assertEqual(scr.draft["signals"], ["macd@15", "ema@15"])
+            lines = [l for l in self.text().splitlines() if "│     macd " in l]
+            self.assertTrue(lines and all(x in lines[0] for x in ("5", "15", "30", "60")))
+            self.assertLess(max(len(l.rstrip()) for l in self.text().splitlines()), 121)
+
+    def test_the_variants_box_marks_kind_and_timeframe(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.add(k)
+            self.add(k, "q15", "fav", "15m")
+            self.press("5")
+            line = next(l for l in self.text().splitlines() if "+sw " in l)
+            self.assertIn("⇅", line); self.assertIn("15m", line)
+            line = next(l for l in self.text().splitlines() if "+q15 " in l)
+            self.assertIn("15m", line); self.assertNotIn("⇅", line)
+
+    def test_the_spot_box_shows_what_the_signals_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            import time
+            now = time.time()
+            k.readings = lambda now: {"BTC": {"ema@15": 1, "rsi_rev@5": None, "macd@60": -1}}
+            self.sync()
+            scr.raw["spot"] = {"BTC-USD": {"now": 60000.0, "min": [[now - 60 * i, 59400.0 + i] for i in range(90, 0, -1)]}}
+            scr.apply_selected(); scr.read = lambda: None
+            self.press("1")
+            line = next((l for l in self.text().splitlines() if "signals" in l), "")
+            self.assertIn("ema trend 15m ↑", line); self.assertIn("macd 60m ↓", line)
+
+    def test_the_ladder_follows_the_selected_variants_timeframe(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.add(k)
+            ev = "KXBTC15M-26NOV291015"
+            k.events["KXBTC15M"] = {"event": ev, "title": "BTC Up or Down", "close": time.time() + 600, "fetched": time.time(),
+                                    "markets": [mkt(ev + "-15", 0.44, 0.46, strike=59963.85)]}
+            scr.variant = "sw"; self.sync()
+            self.assertEqual(scr.ev_series(), "KXBTC15M")
+            self.press("3")
+            self.assertIn("59,964", self.text())
+            with open(os.path.join(scr.fast, "view.json")) as fh:
+                self.assertEqual(json.load(fh)["series"], "KXBTC15M")
+
+    def test_the_status_line_says_a_swing_variant_is_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.add(k)
+            scr.variant = "sw"; self.sync()
+            status = "".join(scr.s.ch[-1])
+            self.assertIn("swing ON", status); self.assertNotIn("slot", status)
+
+    def test_swing_lines_are_trades_in_the_log(self):
+        from tern import dash
+        self.assertTrue(dash.TRADE_LINE.match("paper: swing sw bought BTC 15m UP 14 at 35¢ (ema trend 15m ↑)"))
+        self.assertTrue(dash.TRADE_LINE.match("paper: swing sw sold BTC 15m UP 14 at 72¢ +$4.83 (target)"))
+        self.assertTrue(dash.TRADE_LINE.match("live: swing sw bought BTC 15m UP 14 at 35¢"))
+
+    def test_nothing_runs_past_a_box(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d, 30, 100)
+            self.add(k); self.add(k, "q15", "fav", "15m")
+            scr.st["signals"] = {"BTC": {"ema@15": 1}}
+            scr.variant = "sw"
+            for tab in "1234567890":
+                self.press(tab)
+                for r in scr.s.ch[:29]:
+                    self.assertIn("".join(r)[-1], "│╮╯", tab)
+            self.press("5"); scr.var_sel = "sw"; self.press("e")
+            for r in scr.s.ch[:29]:
+                self.assertIn("".join(r)[-1], "│╮╯", "edit")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -490,7 +490,8 @@ HELP_CLI = [
 # what the log box may show (settings): key -> how the settings box names it
 LOG_FILTERS = {"all": "everything", "no_shadow": "no shadow lines", "quiet": "live, warnings, commands",
                "trades": "trades only"}
-TRADE_LINE = re.compile(r"^(?:live: \d+m slot on .*, [1-9]\d* bought$|paper: \d+m slot on \S+ bought · |live: \S+ (?:settled|finalized) )")
+TRADE_LINE = re.compile(r"^(?:live: \d+m slot on .*, [1-9]\d* bought$|paper: \d+m slot on \S+ bought · |live: \S+ (?:settled|finalized) |"
+                        r"(?:paper|live): swing \S+ (?:bought|sold) )")
 SCREEN_SETTINGS = [cfgmod.Setting("screen", "log", "log shows", kind="choice", group="SCREEN",
                                   what="shadow: the variants' hourly results · quiet hides paper too · trades: buys and settlements only")]
 
@@ -790,7 +791,8 @@ class Screen:
     def write_view(self) -> None:
         tmp = os.path.join(self.fast, "view.json.tmp")
         with open(tmp, "w") as fh:
-            json.dump({"series": self.series, "ticker": self.sel}, fh)
+            json.dump({"series": self.ev_series(), "ticker": self.sel}, fh)
+        self.view_series = self.ev_series()
         os.replace(tmp, os.path.join(self.fast, "view.json"))
 
     def save_prefs(self) -> None:
@@ -1025,7 +1027,7 @@ class Screen:
             if lvl < 1:
                 price.append((" 1h", P(P.c("unit"))))
         left.append(("price", price))
-        ev = (st.get("events") or {}).get(self.series)
+        ev = (st.get("events") or {}).get(self.ev_series())
         if ev:
             tau = ev["close"] - now
             seg = [(ev['event'], P(P.c("event"), bold=True)), (" closes ", P(P.c("word_a")))] if lvl < 1 else \
@@ -1033,9 +1035,10 @@ class Screen:
             left.append(("event", seg + [(clock(tau), P(YELLOW if tau < 600 else WHITE, bold=True))]))
         S = self.strat() or {}
         if S:
-            on = self.series in (S.get("series") or [])
-            seg = [("rule ", P(P.c("word_b"))), ("ON" if on else "off", P(GREEN if on else RED, bold=True))]
-            if ev and on:
+            on = self.ev_series() in (S.get("series") or [])
+            swing = ((self.vrow(self.variant) or {}).get("rule") or {}).get("style") == "swing"
+            seg = [("swing " if swing else "rule ", P(P.c("word_b"))), ("ON" if on else "off", P(GREEN if on else RED, bold=True))]
+            if ev and on and not swing:
                 tau = ev["close"] - now
                 ahead = [m for m in S.get("minutes", []) if m * 60 < tau]
                 if ahead:
@@ -1122,6 +1125,17 @@ class Screen:
         cx = x + 2
         for text, attr in head:
             self.put(y + 1, cx, text, attr); cx += len(text)
+        sigs = (self.st.get("signals") or {}).get(prod.split("-")[0]) or {}
+        if sigs:                                         # what the swing variants' signals read now, under the chart
+            gh -= 1
+            arrow = {1: ("↑", GREEN), -1: ("↓", RED)}
+            cx = x + 2
+            for text, attr in [("signals ", P(self.P.grey))] + [
+                    p for sid, r in sigs.items() for p in ((f" {varmod.signal_label(sid)} ", P(WHITE)),
+                                                           (arrow.get(r, ("·", self.P.grey))[0], P(arrow.get(r, ("·", self.P.grey))[1], bold=True)))]:
+                if cx + len(text) > x + w - 2:
+                    break
+                self.put(y + h - 2, cx, text, attr); cx += len(text)
         ticks = [round(k * (gh - 1) / 4) for k in range(5)]
         at = lambda r: hi - (hi - lo) * r / max(1, gh - 1)
         dim = P.t["fill"] if P.many else P.grey
@@ -1134,7 +1148,7 @@ class Screen:
                 self.put(y + 2 + r, lx, px(at(r))[:10], P(self.P.grey))
         if sr is not None:
             self.put(y + 2 + sr, lx, px(strike)[:10], P(YELLOW, bold=True))
-        self.time_axis(y + h - 2, x + 1, gw, now - span, now)
+        self.time_axis(y + 2 + gh, x + 1, gw, now - span, now)
 
     def time_axis(self, y: int, x: int, w: int, t0: float, t1: float) -> None:
         """Clock times under a chart that runs from t0 to t1 (now)."""
@@ -1142,13 +1156,18 @@ class Screen:
             self.put(y, x + 1 + k * w // 4, time.strftime("%H:%M", time.localtime(t0 + (t1 - t0) * k / 4)), self.P(self.P.grey))
         self.put(y, x + w - 3, "now", self.P(self.P.grey))
 
+    def ev_series(self) -> str:
+        """The series the ladder, contract and log boxes show: the coin picked (C), on the selected variant's timeframe."""
+        tf = ((self.vrow(self.variant) or {}).get("rule") or {}).get("timeframe", "1h")
+        return cfgmod.series_for(self.series, tf)
+
     def ladder(self) -> list[dict]:
         """Strikes high to low, like a price axis."""
-        ev = (self.st.get("events") or {}).get(self.series) or {}
+        ev = (self.st.get("events") or {}).get(self.ev_series()) or {}
         return list(reversed(ev.get("ladder") or []))
 
     def row(self, ticker):
-        ev = (self.st.get("events") or {}).get(self.series) or {}
+        ev = (self.st.get("events") or {}).get(self.ev_series()) or {}
         for r in ev.get("ladder") or []:
             if r["t"] == ticker:
                 return r
@@ -1175,7 +1194,7 @@ class Screen:
         if not r:
             self.put(y + 2, x + 3, "waiting for the hourly event…", P(self.P.grey)); return
         pts = self.contract_points(self.sel)
-        ev = (st.get("events") or {}).get(self.series) or {}
+        ev = (st.get("events") or {}).get(self.ev_series()) or {}
         t1 = time.time(); t0 = (ev.get("close") or t1) - 3600
         bid, ask = r["b"], r["a"]
         mid = (bid + ask) / 2 if bid is not None and ask is not None else (bid if bid is not None else ask)
@@ -1329,7 +1348,10 @@ class Screen:
         if self.var_sel not in names:
             self.var_sel = self.variant if self.variant in names else names[0]
         head = P(self.P.c("head"), bold=True)
-        nw = max([8] + [len(self.vn(n)) + 2 * (n in self.favs) for n in names])   # as wide as the longest name (and ♥)
+        tags = {v["name"]: ("⇅" if (v.get("rule") or {}).get("style") == "swing" else " ") +
+                ("15m" if (v.get("rule") or {}).get("timeframe") == "15m" else "") for v in vs}
+        tw = 5 if any(t.strip() for t in tags.values()) else 0          # swing ⇅ and 15m, after the name
+        nw = max([8] + [len(self.vn(n)) + 2 * (n in self.favs) for n in names]) + tw   # as wide as the longest name (and ♥)
         cols = [("hours", 5), ("entries", 7), ("P&L", 9), ("¢/ct", 6), ("win", 4), ("t", 6)]
         gap = 1 + max(0, min(4, (w - 7 - nw - 37 - 7 - 26) // 7))   # between the columns: what the width allows
         at, cx = {}, x + 5 + nw
@@ -1368,6 +1390,8 @@ class Screen:
             self.put(yy, x + 5, f"{self.vn(v['name']):<{nw}}", R(P.c("variant") if on else P.grey, bold=on))
             if v["name"] in self.favs:                   # f: a favorite, listed first
                 self.put(yy, x + 6 + len(self.vn(v["name"])), "♥", R(MAGENTA, bold=True))
+            if tw and tags[v["name"]].strip():
+                self.put(yy, x + 5 + nw - 4, f"{tags[v['name']]:<4}", R(P.c("key"), bold=True))
             pc = f"{v['per_contract']*100:+.2f}" if v.get("per_contract") is not None else "-"
             win = f"{v['win']:.0%}" if v.get("win") is not None else "-"
             t = f"{v['t']:+.2f}" if v.get("t") is not None else "-"
@@ -1749,10 +1773,13 @@ class Screen:
         P, now = self.P, time.time()
         pos = b.get("pos") or []
         gain = lambda v: P(GREEN if (v or 0) >= 0 else RED)
+        exits = any(p.get("target") for p in pos)        # a swing position: where it sells
+        exit_of = lambda p: ((f"→{p['target'] * 100:.0f}" if p.get("target") else "") + (f" ✕{p['stop'] * 100:.0f}" if p.get("stop") else ""), P(P.c("key")))
         rows = [[*self.bet_cells(p["t"], p["q"]), (cents(p["avg"]).strip(), ROW), (cents(p.get("mark")).strip(), ROW),
-                 (money(p.get("pnl"), True), gain(p.get("pnl"))), (clock((p.get("close") or now) - now), P(P.grey))] for p in pos]
+                 (money(p.get("pnl"), True), gain(p.get("pnl"))), (clock((p.get("close") or now) - now), P(P.grey))] +
+                ([exit_of(p)] if exits else []) for p in pos]
         return self.grid(f"OPEN {len(pos)}", [("coin", 4), ("strike", 7), ("side", 4), ("qty", 3), ("avg", 4), ("mark", 4),
-                                              ("P&L", 8), ("closes", 6)], rows, w, "no open positions")
+                                              ("P&L", 8), ("closes", 6)] + ([("exit", 7)] if exits else []), rows, w, "no open positions")
 
     def book_done(self, b: dict, w: int) -> list:
         """What settled, then the fills, newest first."""
@@ -1764,7 +1791,8 @@ class Screen:
             if t.get("kind") == "settle":
                 q = -t["delta"]
                 won = (t.get("result") == "yes") == (q > 0)
-                word, wc = ("void", P(P.grey)) if t.get("result") == "void" else ("won", P(GREEN)) if won else ("lost", P(RED))
+                word, wc = ("void", P(P.grey)) if t.get("result") == "void" else ("sold", P(P.c("key"))) if t.get("result") == "sold" \
+                    else ("won", P(GREEN)) if won else ("lost", P(RED))
                 done.append([*self.bet_cells(t["ticker"], q), (word, wc), (money(t["realized"], True), gain(t["realized"])),
                              (ago(now - t["ts"]), P(P.grey))])
             elif t.get("kind") == "fill":
@@ -1977,7 +2005,7 @@ class Screen:
             out.append([(f"{cfgmod.coin(series):<5}", P(P.c("sym"), bold=True)), (f"{px(px_):>9}  ", P(WHITE)),
                         (f"{chg:+.2%}".rjust(7) if chg is not None else " " * 7, P(GREEN if (chg or 0) >= 0 else RED)),
                         (f"  {v:4.1f} bp" if v is not None else "", P(P.grey))])
-        S, ev = self.strat() or {}, (st.get("events") or {}).get(self.series) or {}
+        S, ev = self.strat() or {}, (st.get("events") or {}).get(self.ev_series()) or {}
         left = (ev.get("close") or 0) - now
         if S.get("minutes") and left > 0:
             line, nxt = [], max([m for m in S["minutes"] if m * 60 < left], default=None)
@@ -2607,6 +2635,8 @@ class Screen:
     def set_fmt(self, row, v) -> str:
         if row.kind == "cap":
             return f"{v:g}" if v else "off"
+        if row.kind == "pcap":
+            return f"{v * 100:.0f}¢" if v else "off"
         if v is None:
             return "?"
         if row.kind == "bool":
@@ -2643,6 +2673,22 @@ class Screen:
                 val = []
             elif sel and self.set_buf is not None:
                 val = [(f" {self.set_buf}▏", P(YELLOW, bold=True) | curses.A_REVERSE)]
+            elif row.kind == "signals":                  # a grid: an indicator a line, its candle sizes across
+                v = self.set_value(row.key) or []
+                val = [(" " + (" + ".join(varmod.signal_label(s) for s in v) or "none"), P.row(sel)(GREEN, bold=True))]
+                if row.name in self.draft:
+                    val += [(" *", P.row(sel)(YELLOW, bold=True))]
+                grid = []
+                for g, (name, label, _) in enumerate(varmod.INDICATORS):
+                    line, cells, cx = [("    " + f"{label:<{lw - 2}}", P(P.grey))], [], 2 + 4 + lw - 2
+                    for m_i, m in enumerate(varmod.SIGNAL_MINUTES):
+                        j, sid = g * len(varmod.SIGNAL_MINUTES) + m_i, f"{name}@{m}"
+                        on, txt = sid in v, f" {m}m "
+                        cells.append((cx, cx + len(txt), j))
+                        line.append((txt, P(GREEN if on else P.grey, bold=on) |
+                                     (curses.A_REVERSE if sel and j == self.set_sub else 0)))
+                        cx += len(txt)
+                    grid.append((line, cells))
             elif row.kind in varmod.MULTI:               # each choice, on bright and off grey; the cursor's reversed
                 v = self.set_value(row.key) or []
                 ch = self.set_choices(row)
@@ -2670,6 +2716,10 @@ class Screen:
             R = P.row(sel)
             out.append([("▸ " if sel else "  ", R(P.c("key"), bold=True)),
                         (row.label if row.kind == "app" else f"{row.label:<{lw}}  ", R(P.pick("rows", i / max(1, len(rows) - 1)), bold=sel))] + val)
+            if row.kind == "signals":
+                for line, cells in grid:
+                    self.set_at.append((len(out), i, cells))
+                    out.append(line)
         return out
 
     def settings_about(self, w: int) -> list:
@@ -2974,6 +3024,8 @@ class Screen:
     def draw(self) -> None:
         self.s.erase()
         self.hits = []
+        if getattr(self, "view_series", None) != self.ev_series():   # the selected variant's timeframe changed what shows
+            self.write_view()
         self.P.new_frame(self.tab)
         H, W = self.s.getmaxyx()
         if W < 100 or H < 30:

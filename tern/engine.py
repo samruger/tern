@@ -1342,7 +1342,7 @@ class Desk:
                              "strategy": strat(r["name"])} for r in shadow}
         st = {"heartbeat": now, "stopped": stopped, "pid": os.getpid(), "mode": self.mode, "live_enabled": self.cfg.live.enabled,
               "live_error": self.live_error, "keys": self._has_keys(now), "balance": self.balance,
-              "spot": sp, "events": evs, "hist": hist, "view": self.view,
+              "spot": sp, "events": evs, "hist": hist, "view": self.view, "signals": self.readings(now),
               "live": book_view(self.live),
               "gate": gate, "shadow": shadow, "variants": variants, "gate_cfg": self.cfg.gate.__dict__,
               "views": views, "live_cfg": self.cfg.live.__dict__, "renamed": self.renamed,
@@ -1357,7 +1357,7 @@ class Desk:
         try:
             with open(os.path.join(self.fast, "view.json")) as fh:
                 v = json.load(fh)
-            if isinstance(v, dict) and v.get("series") in cfgmod.SERIES and isinstance(v.get("ticker"), (str, type(None))):
+            if isinstance(v, dict) and v.get("series") in cfgmod.ALL_SERIES and isinstance(v.get("ticker"), (str, type(None))):
                 self.view = v
         except (OSError, json.JSONDecodeError):
             pass
@@ -1367,7 +1367,7 @@ class Desk:
             if time.time() - os.path.getmtime(path) < WEB_VIEW_AGE:   # no viewer left: stop serving them
                 with open(path) as fh:
                     v = json.load(fh)
-                self.web = {"series": [s for s in v.get("series", []) if s in cfgmod.SERIES][:len(cfgmod.SERIES)],
+                self.web = {"series": [s for s in v.get("series", []) if s in cfgmod.ALL_SERIES][:len(cfgmod.ALL_SERIES)],
                             "tickers": [t for t in v.get("tickers", []) if isinstance(t, str)][:WEB_TICKERS]}
         except (OSError, json.JSONDecodeError, AttributeError, TypeError):
             pass

@@ -24,7 +24,7 @@ import re
 import time
 
 from .config import GONE, SERIES, SERIES15, TIMEFRAMES, Setting, coin, series_for
-from .indicators import SIGNALS, label as signal_label
+from .indicators import INDICATORS, SIGNALS, MINUTES as SIGNAL_MINUTES, label as signal_label
 
 FILE = "variants.json"
 NAME_MAX = 12                                    # a variant's key and display name

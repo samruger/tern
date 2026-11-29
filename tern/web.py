@@ -322,7 +322,7 @@ class Hub:
         """Write the viewers' coins and strikes for the engine, when they change and every few seconds."""
         with self.lock:
             scrs = [s[0] for s in self.sessions.values()]
-        series = sorted({s.series for s in scrs})
+        series = sorted({s.ev_series() for s in scrs})
         tickers = sorted({s.sel for s in scrs if s.sel})
         view = {"series": series, "tickers": tickers}
         if not scrs or (view == self.view_sent and time.time() - self.view_at < VIEW_REFRESH and not force):

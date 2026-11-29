@@ -689,6 +689,9 @@ class Shadow:
             mark += r["n"] * (val if val is not None else r["cost"])
             pos.append({"t": r["ticker"], "q": q, "avg": r["cost"], "mark": val, "k": strikes.get(r["ticker"]),
                         "close": r["close"], "pnl": None if val is None else r["n"] * (val - r["cost"])})
+            rule = self.own.rule(name) if r.get("kind") == "swing" else None
+            if rule:                                   # where it sells
+                pos[-1].update(target=rule["target"], stop=rule["stop"])
         cash = start + rec["pnl"] - open_cost - open_fee
         trades = []
         done = list(self.recent.get(name, ()))
