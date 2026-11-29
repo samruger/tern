@@ -193,6 +193,19 @@ def px(v: float) -> str:
     return f"{v:,.0f}" if a >= 1000 else f"{v:,.2f}" if a >= 10 else f"{v:.3f}" if a >= 1 else f"{v:.4f}"
 
 
+def strike_text(ticker: str, events: dict | None = None) -> str:
+    """A bet's strike: from an hourly ticker (-T60499.99), or a 15-minute market's from its event's ladder while it is
+    there; after that, its timeframe."""
+    m = re.search(r"-[TB]([0-9.]+)$", ticker or "")
+    if m:
+        return strike_label(float(m.group(1)))
+    for ev in (events or {}).values():
+        for r in ev.get("ladder") or []:
+            if r.get("t") == ticker and r.get("k") is not None:
+                return strike_label(r["k"])
+    return "15m" if cfgmod.timeframe_of((ticker or "").split("-")[0]) == "15m" else "?"
+
+
 def strike_label(k) -> str:
     return px(strike_of(k)) if k is not None else "?"
 
@@ -970,8 +983,13 @@ class Screen:
         return (self.raw.get("live_cfg") or {}).get("variant") or None
 
     def strat(self) -> dict | None:
-        """The selected variant's settings: the screen marks the ladder and band with them."""
-        return self.st.get("strategy")
+        """The selected variant's settings: the screen marks the ladder and band with them. A swing variant's band is the
+        range it buys a side in (min to max price), with its rule as "swing"."""
+        S = self.st.get("strategy")
+        rule = (self.vrow(self.variant) or {}).get("rule") or {}
+        if S and rule.get("style") == "swing":
+            S = {**S, "band_lo": rule["min_price"], "band_hi": rule["max_price"], "max_spread": 1.0, "swing": rule}
+        return S
 
     def graph(self, y: int, x: int, h: int, w: int, vals: list[float], lo: float, hi: float, grad: list[int],
               marks: list[tuple[float, int]] | None = None, filled: bool = True, fit: bool = False) -> None:
@@ -1210,6 +1228,8 @@ class Screen:
         if not S or bid is None or ask is None:
             return False
         mid = (bid + ask) / 2
+        if S.get("swing"):                               # either side priced in its buying range
+            return any(S["band_lo"] <= p <= S["band_hi"] for p in (ask, 1 - bid))
         return S["band_lo"] <= max(mid, 1 - mid) < S["band_hi"] and ask - bid <= S["max_spread"] + 1e-9
 
     def contract_panel(self, y, x, h, w) -> None:
@@ -1281,7 +1301,12 @@ class Screen:
         who = self.vn(self.variant) if self.variant else "the rule"
         lo_b, hi_b = S["band_lo"], S["band_hi"]
         out: list = []
-        if self.in_band(r, S):
+        if S.get("swing"):                               # a swing variant: both sides, and the range it buys in
+            up = int(mid * 100 + 0.5)
+            out += [(f"UP {up}¢", GREEN), (" · ", grey), (f"DOWN {100 - up}¢", RED), (" · ", grey),
+                    (f"{who} buys a side at {lo_b * 100:.0f}-{hi_b * 100:.0f}¢, sells at {S['swing']['target'] * 100:.0f}¢",
+                     YELLOW if self.in_band(r, S) else grey)]
+        elif self.in_band(r, S):
             out += [("★ ", YELLOW), (f"{who} buys {side} ", YELLOW), (f"{int(fav * 100 + 0.5)}¢", col)]
         elif fav >= hi_b:
             out += [(f"{side} {int(fav * 100 + 0.5)}¢", col), (f" · over {hi_b*100:.0f}¢: too sure to buy", grey)]
@@ -1335,7 +1360,8 @@ class Screen:
             fav = max(mid, 1 - mid) if mid is not None else 0
             spread = (ask - bid) if bid is not None and ask is not None else None
             self.hit(yy, x + 1, x + w - 1, "ladder", r["t"])
-            inb = S and S["band_lo"] <= fav < S["band_hi"] and spread is not None and spread <= S["max_spread"] + 1e-9
+            inb = S and (self.in_band(r, S) if S.get("swing") else
+                         S["band_lo"] <= fav < S["band_hi"] and spread is not None and spread <= S["max_spread"] + 1e-9)
             above = spot is not None and spot > r["k"]
             sel = r["t"] == self.sel
             R = P.row(sel)
@@ -1794,16 +1820,16 @@ class Screen:
     def bet_cells(self, ticker: str, q: float) -> list[tuple[str, int]]:
         """A table row's first cells: the coin, the strike, the side."""
         series = (ticker or "").split("-")[0]
-        m = re.search(r"-[TB]([0-9.]+)$", ticker or "")
         return [(cfgmod.coin(series)[:5], self.P(self.P.c("variant"))),
-                (strike_label(float(m.group(1))) if m else "?", ROW),
+                (strike_text(ticker, self.st.get("events")), ROW),
                 ("YES" if q > 0 else "NO", self.P(GREEN if q > 0 else MAGENTA, bold=True)), (f"{abs(q):g}", ROW)]
 
     def book_open(self, b: dict, w: int) -> list:
         P, now = self.P, time.time()
         pos = b.get("pos") or []
         gain = lambda v: P(GREEN if (v or 0) >= 0 else RED)
-        exits = any(p.get("target") for p in pos)        # a swing position: where it sells
+        widths = [4, 7, 4, 3, 4, 4, 8, 6, 7]
+        exits = any(p.get("target") for p in pos) and w >= sum(widths) + len(widths) - 1   # a swing position: where it sells
         exit_of = lambda p: ((f"→{p['target'] * 100:.0f}" if p.get("target") else "") + (f" ✕{p['stop'] * 100:.0f}" if p.get("stop") else ""), P(P.c("key")))
         rows = [[*self.bet_cells(p["t"], p["q"]), (cents(p["avg"]).strip(), ROW), (cents(p.get("mark")).strip(), ROW),
                  (money(p.get("pnl"), True), gain(p.get("pnl"))), (clock((p.get("close") or now) - now), P(P.grey))] +

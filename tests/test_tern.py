@@ -7598,6 +7598,38 @@ class SwingReviewFixes(unittest.TestCase):
             self.assertAlmostEqual(fill["fee"], taker_fee(14, 0.35))
             self.assertAlmostEqual(sold["realized"] - fill["fee"], rec["pnl"])   # together they are its P&L
 
+    def test_a_15_minute_bet_shows_its_strike_and_exits_fit_the_book(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingScreen("test_nothing_runs_past_a_box"); k, scr = t.setup(d, 30, 100)
+            ev = "KXBTC15M-26NOV291015"
+            k.events["KXBTC15M"] = {"event": ev, "title": "", "close": time.time() + 600, "fetched": time.time(),
+                                    "markets": [mkt(ev + "-15", 0.33, 0.35, strike=59963.85)]}
+            t.sync()
+            self.assertEqual(scr.bet_cells(ev + "-15", 3)[1][0], "59,964")
+            self.assertEqual(scr.bet_cells("KXBTC15M-26NOV290900-00", 3)[1][0], "15m")    # gone: its timeframe
+            pos = [{"t": ev + "-15", "q": 9, "avg": 0.35, "mark": 0.73, "pnl": 3.42, "close": time.time() + 600, "target": 0.7, "stop": 0.15}]
+            narrow = scr.book_open({"pos": pos}, 47)
+            self.assertLessEqual(max(sum(len(x) for x, _ in l) for l in narrow), 47 + 6)
+            wide = scr.book_open({"pos": pos}, 72)
+            self.assertIn("→70 ✕15", "".join(x for x, _ in wide[2]))
+
+    def test_the_contract_box_tells_a_swing_variants_range(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingScreen("test_nothing_runs_past_a_box"); k, scr = t.setup(d)
+            t.add(k)
+            ev = "KXBTC15M-26NOV291015"
+            k.events["KXBTC15M"] = {"event": ev, "title": "", "close": time.time() + 600, "fetched": time.time(),
+                                    "markets": [mkt(ev + "-15", 0.72, 0.74, strike=59963.85)]}
+            scr.variant = "sw"; t.sync(); t.press("2")
+            line = next(l for l in self.text_of(scr).splitlines() if "UP 73¢" in l)
+            self.assertIn("buys a side at 10-40¢, sells at 70¢", line); self.assertNotIn("band", line)
+            self.assertEqual((scr.strat()["band_lo"], scr.strat()["band_hi"]), (0.10, 0.40))
+
+    def text_of(self, scr):
+        return "\n".join("".join(r) for r in scr.s.ch)
+
     def test_readings_are_worked_out_once_a_candle(self):
         from unittest import mock
         from tern import candles, indicators as ind

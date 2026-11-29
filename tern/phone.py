@@ -123,15 +123,14 @@ def spot_chart(scr) -> dict:
     return {"vals": vals, "t0": now - span * len(vals) / POINTS, "t1": now, "strike": strike, "lo": lo, "hi": hi}
 
 
-def bet(ticker: str, q: float) -> dict:
-    m = re.search(r"-[TB]([0-9.]+)$", ticker or "")
-    return {"coin": cfgmod.coin((ticker or "").split("-")[0]), "strike": dash.strike_label(float(m.group(1))) if m else "?",
+def bet(ticker: str, q: float, events: dict | None = None) -> dict:
+    return {"coin": cfgmod.coin((ticker or "").split("-")[0]), "strike": dash.strike_text(ticker, events),
             "side": "YES" if q > 0 else "NO", "qty": f"{abs(q):g}"}
 
 
 def positions(scr, b: dict) -> list:
     now = time.time()
-    return [{**bet(p["t"], p["q"]), "avg": dash.cents(p["avg"]).strip(), "mark": dash.cents(p.get("mark")).strip(),
+    return [{**bet(p["t"], p["q"], scr.st.get("events")), "avg": dash.cents(p["avg"]).strip(), "mark": dash.cents(p.get("mark")).strip(),
              "pnl": dash.money(p.get("pnl"), True), "role": signed(p.get("pnl")), "closes": dash.clock((p.get("close") or now) - now),
              "exit": " · ".join(([f"sells at {p['target'] * 100:.0f}¢"] if p.get("target") else []) +
                                 ([f"stop {p['stop'] * 100:.0f}¢"] if p.get("stop") else []))}
@@ -265,12 +264,12 @@ def book(scr, arg) -> dict:
         if t.get("kind") == "settle":
             q = -t["delta"]
             won = (t.get("result") == "yes") == (q > 0)
-            done.append({**bet(t["ticker"], q), "won": "void" if t.get("result") == "void" else "sold" if t.get("result") == "sold" else
+            done.append({**bet(t["ticker"], q, scr.st.get("events")), "won": "void" if t.get("result") == "void" else "sold" if t.get("result") == "sold" else
                          "won" if won else "lost",
                          "pnl": dash.money(t["realized"], True), "role": signed(t["realized"]), "ago": dash.ago(now - t["ts"])})
         elif t.get("kind") == "fill":
             q = t["delta"]
-            fills.append({**bet(t["ticker"], q), "at": dash.cents(t["price"] if q > 0 else 1 - t["price"]).strip(),
+            fills.append({**bet(t["ticker"], q, scr.st.get("events")), "at": dash.cents(t["price"] if q > 0 else 1 - t["price"]).strip(),
                           "fee": dash.money(t["fee"]), "ago": dash.ago(now - t["ts"])})
     live = scr.vn(scr.live_variant()) if st.get("live_enabled") and scr.live_variant() else ""
     return {"view": v, "paper": scr.vn(scr.variant), "live": live, "money": [[l, t, ROLE.get(c, "")] for l, t, c in scr.book_money(b)] if b else [],
