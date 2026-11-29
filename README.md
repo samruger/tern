@@ -77,7 +77,7 @@ line is always at the bottom.
 | ³ ladder | every strike, high to low: bid, ask, probability bar, spread, volume, your position. ★ marks strikes in the rule's band |
 | ⁴ book | the selected variant's money and record, its open positions, and beside them what settled and was filled. `V` switches between paper and live |
 | ⁵ variants | each variant's record and gate progress, ● on the one selected, L on the one live trades, + on the ones you made, and the highlighted one's P&L by hour |
-| ⁶ log | what the engine did. A slot is one entry, with what each variant bought, and so is an hour settling, with what each won. On its right: the coins, the selected variant's slots, warnings, and every variant's day |
+| ⁶ log | what the engine did. A slot is one entry, with what each variant bought, and so is an hour settling, with what each won. On its right: the coins, the selected variant's slots, warnings, and every variant's day, which the mouse wheel scrolls |
 | ⁷ gate | what the selected variant still needs to go live, the live caps, and every variant side by side |
 | ⁸ reports | every record: worked out now, or saved |
 | ⁹ settings | the settings, and what the one picked does |
@@ -530,6 +530,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | **Every list scrolls:** the log box's list of every variant's day scrolls with the mouse wheel instead of ending in "and N more", and each box's scroll arrows, "N newer ▼" too, sit at the right of their list. |
 | 2026-11-28 | **No cap on variants:** make as many of your own as you like; the old limit of 24 is gone. |
 | 2026-11-28 | **Grows with its purse:** a new variant setting (off by default). On, a variant's paper sizes and limits follow its purse, bigger after wins and smaller after losses. Existing variants are unchanged. |
 | 2026-11-28 | **Favorites on the phone:** the app's variant page has a ♡ button, and the phone, the browser and the terminal share one list of favorites. |

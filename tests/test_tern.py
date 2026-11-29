@@ -2355,7 +2355,7 @@ class Tabs(Rig, unittest.TestCase):
             lines = [l for l in self.text().splitlines()]
             at = next(n for n, l in enumerate(lines) if "new variant multi-5" in l)
             self.assertRegex(lines[at + 1], r"^│ {12}\S")                       # no time, under the text
-            self.assertEqual(len({l[scr.rects["log"][3] - scr.log_side(100)] for l in lines[1:28]}), 1)   # nothing crosses the line
+            self.assertEqual(len({l[scr.rects["log"][3] - 1] for l in lines[1:28]}), 1)   # nothing crosses the line
 
     def test_the_logs_right_side(self):
         import time
@@ -2375,6 +2375,34 @@ class Tabs(Rig, unittest.TestCase):
                 self.assertLess(text.index("+5.00"), text.index("-7.50"))       # best first
                 for r in scr.s.ch[1:H - 2]:
                     self.assertIn("".join(r)[-1], "│")
+
+    def test_the_logs_right_side_scrolls_and_its_arrows_are_at_the_right(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d, 30, 150)
+            self.press("6")
+            for n in range(60):
+                k.log(f"paper: 25m slot on KXBTCD-E{n} bought · base 5 (25 for $21.25)")
+            self.sync(); scr.read = lambda: None
+            scr.st["variants"] = [dict(name=f"v{i}", today=(10.0 - i, 5, 3), open=2) for i in range(30)]
+            scr.draw(); rows = ["".join(r) for r in scr.s.ch]
+            self.assertNotIn("more", self.text())                              # every variant, none cut off
+            self.assertIn("v0 ", self.text()); self.assertNotIn("v29 ", self.text())
+            ly, lx, lh, lw = scr.rects["log"]; sy, sx, sh, sw = scr.rects["logside"]
+            [down] = [r for r in rows if r[sx + sw - 2] == "▼"]                 # the summary's ▼, at the box's right
+            for _ in range(30):
+                scr.wheel(sy + 5, sx + 5, 1)                                   # the wheel over the summary scrolls it
+            scr.draw(); rows = ["".join(r) for r in scr.s.ch]
+            self.assertIn("v29 ", self.text()); self.assertNotIn("v0 ", self.text())
+            self.assertIn("TODAY", self.text())                                # its heading stays
+            self.assertTrue(any(r[sx + sw - 2] == "▲" for r in rows))
+            self.assertIsNone(scr.log_anchor)                                  # the log didn't move
+            for _ in range(4):
+                scr.wheel(ly + 5, lx + 5, -1)                                  # the log, scrolled back
+            scr.draw(); rows = ["".join(r) for r in scr.s.ch]
+            bottom = rows[ly + lh - 1]
+            at = bottom.index("newer ▼")
+            self.assertEqual(at + len("newer ▼") - 1, lx + lw - 2)            # under the log's ▲, by the line between
+            self.assertEqual(rows[ly][lx + lw - 2], "▲")
 
     def test_today_is_what_settled_since_midnight(self):
         import time

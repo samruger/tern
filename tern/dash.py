@@ -408,7 +408,7 @@ HELP_BOXES = [
     ("⁵", "variants", "each variant's hours, entries, P&L, ¢ a contract, win rate, t, and gate progress (yellow: still short); "
                       "● selected, L live's, + one you made, ♥ a favorite (f; favorites stay at the top); the highlighted one's P&L by hour below"),
     ("⁶", "log", "what the engine did, newest at the bottom; scroll back with ↑↓. On its right: the coins, the selected variant's "
-                  "slots, warnings, and every variant's day"),
+                  "slots, warnings, and every variant's day, which the mouse wheel scrolls"),
     ("⁷", "gate", "what the selected variant still needs to go live, caps, and every variant side by side"),
     ("⁸", "reports", "every record: worked out now, or saved"),
     ("⁹", "settings", "gate, alerts, the web screen and the app (pairing phones), what the log shows"),
@@ -1775,7 +1775,11 @@ class Screen:
         side = self.log_side(w)
         w -= side                                                  # the log itself is on the left
         self.split(y, x, h, "log", w)
-        self.pane(y + 1, x + w + 2, h - 2, side - 4, self.log_summary(side - 4, h - 2))
+        self.rects = {"log": (y, x, h, w + 1), "logside": (y, x + w + 1, h, side - 1)}
+        top, today = self.log_summary(side - 4)               # the day's variants scroll under their heading
+        self.pane(y + 1, x + w + 2, h - 2, side - 4, top)
+        room = max(1, h - 2 - len(top))
+        self.offs["logside"] = self.pane(y + 1 + len(top), x + w + 2, room, side - 4, today, self.offs.get("logside", 0))
         logs = self.log_rows(self.logs_shown(), w - 1)
         rows = h - 2
         end = self.log_end(logs, rows)
@@ -1804,7 +1808,8 @@ class Screen:
         if end - rows > 0:
             self.put(y, x + w - 1, "▲", P(YELLOW))
         if end < len(logs):
-            self.put(y + h - 1, x + 3, f" {len(logs) - end} newer ▼ ", P(YELLOW))
+            newer = f" {len(logs) - end} newer ▼"                 # under the ▲, at the log's right
+            self.put(y + h - 1, x + w - len(newer), newer, P(YELLOW))
 
     def log_spans(self, msg: str, lvl: str, fade: int = WHITE) -> list[tuple[str, int]]:
         """Split one log line into colored pieces: book names, tickers, YES/NO, signed money, slots, numbers."""
@@ -1948,8 +1953,9 @@ class Screen:
         """How much of the log box the summary on its right takes."""
         return max(38, min(58, w * 37 // 100))
 
-    def log_summary(self, w: int, h: int) -> list:
-        """The right of the log box: the coins, the selected variant's slots, what has come up, and every variant's day."""
+    def log_summary(self, w: int) -> tuple[list, list]:
+        """The right of the log box: the coins, the selected variant's slots and what has come up, then every variant's
+        day, the rows that scroll."""
         P, st, now = self.P, self.st, time.time()
         head = lambda t, note="": [(t, P(P.c("head"), bold=True)), (note, P(P.grey))]
         out: list = [head("COINS", "  price · 1 hour · moves")]
@@ -1979,23 +1985,20 @@ class Screen:
         if bad:
             out += [[], head("WARNINGS", f"  {len(bad)} since midnight · the last at {time.strftime('%H:%M', time.localtime(bad[-1][0]))}")]
             out += [[(x, P(YELLOW))] for x in textwrap.wrap(bad[-1][2], max(10, w))[:2]]
-        rows = [(v, v["today"]) for v in st.get("variants") or [] if v.get("today") and (v["today"][1] or v.get("open"))]
+        rows, today = [(v, v["today"]) for v in st.get("variants") or [] if v.get("today") and (v["today"][1] or v.get("open"))], []
         if rows:
             rows.sort(key=lambda r: -r[1][0])
-            n = h - len(out) - 3
             most = max([abs(d[0]) for _, d in rows] + [0.01])
             nw = max(7, *(len(self.vn(v["name"])) for v, _ in rows))
             bar = max(0, w - nw - 31)
             out += [[], head("TODAY", "  settled since midnight, best first"),
                     [(f"{'variant':<{nw}} {'P&L':>9} {'won':>9} {'open':>5}", P(P.grey, bold=True))]]
-            for v, (pnl, entries, won) in rows[:max(1, n - (len(rows) > n))]:
+            for v, (pnl, entries, won) in rows:
                 on = v["name"] == self.variant
-                out.append([(f"{self.vn(v['name']):<{nw}} ", P(P.c("key") if on else P.c("variant"), bold=True)),
+                today.append([(f"{self.vn(v['name']):<{nw}} ", P(P.c("key") if on else P.c("variant"), bold=True)),
                             (f"{pnl:>+9.2f} ", P(GREEN if pnl >= 0 else RED, bold=True)), (f"{f'{won} of {entries}' if entries else '-':>9} ", P(WHITE)),
                             (f"{v.get('open', 0):>5}   ", P(P.grey)), ("■" * int(abs(pnl) / most * bar + 0.5), P(GREEN if pnl >= 0 else RED))])
-            if len(rows) > n:
-                out.append([(f"and {len(rows) - max(1, n - 1)} more", P(P.grey))])
-        return out
+        return out, today
 
     def log_end(self, logs: list, rows: int) -> int:
         """One past the bottom log row shown: the newest, or the row scrolled back to ((ts, sub) of it)."""
@@ -2029,7 +2032,7 @@ class Screen:
                 self.var_sel = names[max(0, min(len(names) - 1, i + d))]
         elif name == "book":
             self.pos_off = max(0, self.pos_off + d)    # book_panel clamps the far end
-        elif name == "gate":
+        elif name in ("gate", "logside"):
             self.offs[name] = max(0, self.offs.get(name, 0) + d)   # pane clamps the far end
         elif name == "settings" and self.set_buf is None:        # (a value being typed stays with its row)
             n = len(self.set_rows())
@@ -2046,7 +2049,7 @@ class Screen:
             self.rep_off = max(0, min(self.rep_len - self.rep_room, self.rep_off + d))
         elif name == "log":
             r = self.rects.get("log")
-            logs = self.log_rows(self.logs_shown(), (r[3] - self.log_side(r[3]) if r else 100) - 1)
+            logs = self.log_rows(self.logs_shown(), (r[3] - 1 if r else 100) - 1)
             rows = r[2] - 2 if r else 1
             end = max(min(rows, len(logs)), min(len(logs), self.log_end(logs, rows) + 3 * d))
             self.log_anchor = None if end >= len(logs) else (logs[end - 1][0], logs[end - 1][3])
@@ -2168,6 +2171,10 @@ class Screen:
             ramp = themes.smooth(tuple(t["grads"]["yes"]))
             for j in range(sw if P.many else 0):
                 self.put(yy, cx + 3 + nw + j, "█", P(ramp[j * len(ramp) // sw]))
+        if off > 0:
+            self.put(y + 1, x + w - 2, "▲", P(YELLOW))
+        if off + room < rows * 2 - 1:
+            self.put(y + room, x + w - 2, "▼", P(YELLOW))
         if not P.many:
             self.put(y + h - 2, x + 2 + (cols - 1) * cw, "needs 256 colors", P(YELLOW))
 
