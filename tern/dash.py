@@ -1586,7 +1586,8 @@ class Screen:
         """The settings rows on a variant's settings, as a draft, over the variants."""
         self.overlay, self.set_buf, self.edit_var, self.draft = "edit", None, variant, {}
         self.set_sub = 0
-        self.set_back, self.set_sel = self.set_sel, 0
+        rows = self.set_rows()                       # on its rule's first row: the kind and timeframe are above it
+        self.set_back, self.set_sel = self.set_sel, next((i for i, r in enumerate(rows) if i and r.group), 0)
 
     def close_edit(self) -> None:
         self.overlay, self.set_buf = None, None
@@ -1597,6 +1598,10 @@ class Screen:
     def rule_now(self, field: str):
         """The variant the draft starts from, as it is saved: one of its settings (None until the engine has said)."""
         return ((self.vrow(self.edit_var) or {}).get("rule") or {}).get(field)
+
+    def draft_rule(self) -> dict:
+        """The variant the draft starts from with the draft's changes: what saving it would make."""
+        return {**((self.vrow(self.edit_var) or {}).get("rule") or {}), **self.draft}
 
     def draft_lines(self) -> list[str]:
         """What the draft changes, a line each."""
@@ -1629,7 +1634,8 @@ class Screen:
                                 f"name, up to {varmod.NAME_MAX} characters (enter alone picks one, esc goes back):", "> "]}
 
     def older_rows(self) -> bool:
-        return any("on" not in v or "max_risk" not in (v.get("rule") or {}) for v in self.raw.get("variants") or [])
+        return any("on" not in v or "max_risk" not in (v.get("rule") or {}) or "style" not in (v.get("rule") or {})
+                   for v in self.raw.get("variants") or [])
 
     def older_engine(self) -> bool:
         """Whether the engine is from before variants held all of this: it would do something else with these commands."""
@@ -2518,7 +2524,7 @@ class Screen:
     def set_rows(self) -> list:
         """The box's rows: a variant's, or the desk's and the screen's."""
         if self.edit_var:
-            return list(varmod.RULE_SETTINGS)
+            return varmod.rows_for(self.draft_rule())
         return cfgmod.SETTINGS + self.app_rows() + SCREEN_SETTINGS
 
     def read_phones(self) -> None:
@@ -2607,6 +2613,12 @@ class Screen:
             return "on" if v else "off"
         if row.kind == "choice":
             return LOG_FILTERS.get(v, v)
+        if row.kind == "pick":
+            return dict(varmod.PICKS[row.name]).get(v, str(v))
+        if row.kind == "signals":
+            return " + ".join(varmod.signal_label(s) for s in v)
+        if row.kind == "pcap":
+            return f"{v * 100:.0f}¢" if v else "off"
         if row.kind == "p":
             return f"{v * 100:.0f}¢"
         if row.kind in ("slots", "coins"):
@@ -2631,12 +2643,12 @@ class Screen:
                 val = []
             elif sel and self.set_buf is not None:
                 val = [(f" {self.set_buf}▏", P(YELLOW, bold=True) | curses.A_REVERSE)]
-            elif row.kind in ("slots", "coins"):         # each choice, on bright and off grey; the cursor's reversed
+            elif row.kind in varmod.MULTI:               # each choice, on bright and off grey; the cursor's reversed
                 v = self.set_value(row.key) or []
                 ch = self.set_choices(row)
                 val = [(" ", P.row(sel)(WHITE))]
                 for j, c in enumerate(ch):
-                    label = str(c) if row.kind == "slots" else cfgmod.SERIES[c].split("-")[0]
+                    label = str(c) if row.kind == "slots" else cfgmod.coin(c) if row.kind == "coins" else varmod.signal_label(c)
                     on = c in v
                     cx = 2 + lw + 2 + sum(len(t) for t, _ in val)
                     spans.append((cx, cx + len(label) + 2, j))
@@ -2680,7 +2692,7 @@ class Screen:
         older = any(r.key not in (self.raw.get("settings") or {}) for r in rows if r.sec not in ("screen", "rule", "app")) or \
             self.edit_var and self.older_rows()
         r = {f.name: self.set_value(f.key) for f in varmod.RULE_SETTINGS} if self.edit_var else {}
-        if row.sec == "rule" and not older and all(v is not None for f, v in r.items() if f not in ("cap", "max_vol")):
+        if row.sec == "rule" and not older and all(v is not None for f, v in r.items() if f not in varmod.MAY_BE_OFF):
             me = self.vrow(self.edit_var) or {}
             told(aboutmod.rule(row.name, r, {"vol": self.vols(r["series"]), "price": self.price(r["series"][0]),
                                              "limits": me.get("paper_limits", False), "name": self.vn(self.edit_var)}))
@@ -2689,7 +2701,8 @@ class Screen:
         out.append([])
         saved = "Saved at once." if self.saves_here(row) else "View only here."
         if row.sec == "rule":
-            say("←→ pick one · space or enter turns it on / off" if row.kind in ("slots", "coins") else
+            say("←→ pick one · space or enter turns it on / off" if row.kind in varmod.MULTI else
+                "←→ or space changes it" if row.kind in ("pick", "bool") else
                 f"{self.set_fmt(row, row.lo)} to {self.set_fmt(row, row.hi)}, steps of " + ("1¢" if row.kind == "p" else f"{row.step:g}"), P.grey)
         elif row.kind == "app":
             say("enter makes a code" if row.name == "pair" else "D removes it", P.grey)
@@ -2789,16 +2802,30 @@ class Screen:
                 (f"  same as {self.vn(same)}" if same else "", P(RED, bold=True))]
 
     def set_choices(self, row) -> list:
+        tf = (self.draft_rule() if self.edit_var else {}).get("timeframe", "1h")
         if row.kind == "coins":
-            return list(cfgmod.SERIES)
-        return sorted({*varmod.SLOT_CHOICES, *(self.set_value(row.key) or [])}, reverse=True)   # and config.json's own
+            return list(varmod.coin_choices(tf))
+        if row.kind == "signals":
+            return list(varmod.SIGNALS)
+        keep = (self.rule_now("minutes") or []) if self.rule_now("timeframe") in (None, tf) else []
+        return sorted({*varmod.slot_choices(tf), *keep}, reverse=True)   # and config.json's own
 
     def send_setting(self, row, value) -> None:
         key = row.key
         if row.key == "screen.log":
             self.log_filter = value; self.log_anchor = None; self.save_prefs(); return
         if row.sec == "rule":                        # into the draft: nothing is sent until s
-            if row.kind in ("p", "cap", "usd", "n"):
+            if row.name == "timeframe":              # the coins and slots move with it
+                new, now = varmod.retimed(self.draft_rule(), value), (self.vrow(self.edit_var) or {}).get("rule") or {}
+                for f in ("timeframe", "series", "minutes", "buy_until", "sell_by"):
+                    if new[f] == now.get(f):
+                        self.draft.pop(f, None)
+                    else:
+                        self.draft[f] = new[f]
+                return
+            if row.kind == "pcap" and not value:
+                value = None
+            elif row.kind in ("p", "cap", "usd", "n", "pcap"):
                 value = int(value) if row.name == "cap" else float(int(value)) if row.kind == "n" else \
                     round(value, 1 if row.kind == "cap" else 2)
                 if not row.lo - 1e-9 <= value <= row.hi + 1e-9:
@@ -2810,7 +2837,7 @@ class Screen:
                 if edge is not None and (value >= edge if row.name == "band_lo" else value <= edge):
                     self.say(f"{row.label} must stay {'below' if row.name == 'band_lo' else 'above'} {edge * 100:.0f}¢"); return
             now = self.rule_now(row.name)
-            if value == now or row.kind in ("slots", "coins") and now is not None and sorted(value) == sorted(now):
+            if value == now or row.kind in varmod.MULTI and now is not None and sorted(value) == sorted(now):
                 self.draft.pop(row.name, None)       # back to what it was
             else:
                 self.draft[row.name] = value
@@ -2848,7 +2875,7 @@ class Screen:
                 buf, self.set_buf = self.set_buf.strip().lstrip("$").replace(",", "").rstrip("¢"), None
                 try:
                     v = float(buf)
-                    self.send_setting(row, v / 100 if row.kind == "p" and v > 1 else v)
+                    self.send_setting(row, v / 100 if row.kind in ("p", "pcap") and v > 1 else v)
                 except ValueError:
                     if buf:
                         self.say(f"not a number: {buf}")
@@ -2869,7 +2896,7 @@ class Screen:
                 self.pair_start()
             elif row.name != "pair" and ch == ord("D"):
                 self.phone_remove(row)
-        elif row.kind in ("slots", "coins") and (step or ch in (10, 13, curses.KEY_ENTER, ord(" "))):
+        elif row.kind in varmod.MULTI and (step or ch in (10, 13, curses.KEY_ENTER, ord(" "))):
             choices = self.set_choices(row)
             self.set_sub = min(self.set_sub, len(choices) - 1)
             if step:
@@ -2883,27 +2910,33 @@ class Screen:
             if not want:
                 self.say(f"at least one of the {row.label} stays on"); return
             self.send_setting(row, want)
-        elif row.kind in ("bool", "choice") and (step or ch in (10, 13, curses.KEY_ENTER, ord(" "))):
+        elif row.kind in ("bool", "choice", "pick") and (step or ch in (10, 13, curses.KEY_ENTER, ord(" "))):
             cur = self.set_value(row.key)
             if cur is None:
                 self.say("no value from the engine yet"); return
             if row.kind == "bool":
                 self.send_setting(row, not cur)
+            elif row.kind == "pick":
+                order = [k for k, _ in varmod.PICKS[row.name]]
+                self.send_setting(row, order[((order.index(cur) if cur in order else 0) + (step or 1)) % len(order)])
             else:
                 order = list(LOG_FILTERS)
                 i = order.index(cur) if cur in order else 0
                 self.send_setting(row, order[(i + (step or 1)) % len(order)])
         elif step:
             cur = self.set_value(row.key)
-            if row.kind == "cap" and cur is None and self.rule_now("contracts") is not None:
+            if row.kind in ("cap", "pcap") and cur is None and self.rule_now("contracts") is not None:
                 cur = 0                                   # off
+            if row.kind == "pcap":                        # under its lowest is off
+                v = round(cur + step * row.step, 2)
+                self.send_setting(row, None if v < row.lo - 1e-9 else min(row.hi, v)); return
             if cur is None:
                 self.say("no value from the engine yet"); return
             self.send_setting(row, max(row.lo, min(row.hi, round((cur + step * row.step) / row.step) * row.step)))
         elif ch in (10, 13, curses.KEY_ENTER):
             self.set_buf = ""
         elif ord("0") <= ch <= ord("9"):
-            if row.kind in ("usd", "n", "p", "cap"):      # the rest have nothing to type
+            if row.kind in ("usd", "n", "p", "cap", "pcap"):   # the rest have nothing to type
                 self.set_buf = chr(ch)
         elif self.edit_var and ch == ord("s"):
             self.save_draft()
@@ -3005,7 +3038,7 @@ class Screen:
         if self.set_buf is not None and i != self.set_sel:
             self.say("enter saves the value being typed, esc leaves it")
             return True
-        choices = self.set_rows()[i].kind in ("slots", "coins")
+        choices = self.set_rows()[i].kind in varmod.MULTI
         if i == self.set_sel and (j == self.set_sub if choices else True):
             return self.press("Enter") is not False
         if i != self.set_sel or j is not None:

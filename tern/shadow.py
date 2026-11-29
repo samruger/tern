@@ -21,7 +21,7 @@ from collections import deque
 from .book import afford, latest, limited, taker_fee
 from .config import SERIES, Config
 from .strategy import due_slot, signals
-from .variants import LIMITS, VariantSet, as_rule, describe
+from .variants import LIMITS, VariantSet, as_rule, describe, full
 
 # name, (band_lo, band_hi, entries per strike per hour, slots, max spread, coins, max vol), what it does.
 # max vol is the coin's realized volatility over the last hour (vol() below, bp a minute); above it a slot is skipped.
@@ -140,12 +140,22 @@ def start_of(name: str, cfg: Config, own: VariantSet | None = None) -> float:
 
 def rule_of(name: str, cfg: Config, own: VariantSet | None = None) -> dict:
     """Everything about how a variant trades (variants.FIELDS), built in or own."""
+    mine = own.rule(name) if own is not None and name not in VARIANTS else None
+    if mine is not None and mine.get("style") == "swing":
+        return full(mine)
     S = cfg.strategy
     out = as_rule(params(name, S, own), *size_of(name, S, own), limits_of(name, cfg, own), start_of(name, cfg, own))
     mine = own.rule(name) if own is not None and name not in VARIANTS else None
     if mine is not None:
         out["grow"] = bool(mine.get("grow"))      # (built-in ones never grow)
+        out["timeframe"] = mine.get("timeframe", "1h")
     return out
+
+
+def style_of(name: str, own: VariantSet | None = None) -> str:
+    """fav (the favorites rule, held to the result) or swing (signals in, target, stop, flip or time out)."""
+    mine = own.rule(name) if own is not None and name not in VARIANTS else None
+    return mine.get("style", "fav") if mine else "fav"
 
 
 def desc_of(name: str, own: VariantSet | None = None) -> str:
@@ -173,7 +183,7 @@ def all_coins(S, own: VariantSet | None = None) -> list[str]:
 def all_minutes(S, own: VariantSet | None = None) -> list:
     """Every slot some variant enters at: the configured ones and own variants' others."""
     out = list(S.minutes)
-    for name in [n for n in own.active() if n not in own.off] if own else []:
+    for name in [n for n in own.active() if n not in own.off and style_of(n, own) == "fav"] if own else []:
         out += [m for m in own.rule(name)["minutes"] if m not in out]
     return out
 

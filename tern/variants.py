@@ -23,15 +23,29 @@ import os
 import re
 import time
 
-from .config import GONE, SERIES, Setting, coin
+from .config import GONE, SERIES, SERIES15, TIMEFRAMES, Setting, coin, series_for
+from .indicators import SIGNALS, label as signal_label
 
 FILE = "variants.json"
 NAME_MAX = 12                                    # a variant's key and display name
 KEY = re.compile(r"[a-z][a-z0-9-]{0,11}")
-SLOT_CHOICES = (30, 25, 20, 15, 10, 5)           # minutes before the close a rule may enter at
+SLOT_CHOICES = (30, 25, 20, 15, 10, 5)           # minutes before the close a rule may enter at (an hourly one)
+SLOT_CHOICES_15 = (12, 10, 8, 5, 3, 2, 1)        # and a 15-minute one
+SLOTS_DEFAULT = {"1h": [25, 20, 15, 10], "15m": [10, 5, 3]}   # a draft's slots when its timeframe changes
+PICKS = {"style": [("fav", "favorites"), ("swing", "swing")], "timeframe": [("1h", "1 hour"), ("15m", "15 minutes")]}
+# minutes before the close: (stop buying, sell by) at most, by timeframe
+MOST = {"1h": {"buy_until": 50, "sell_by": 30}, "15m": {"buy_until": 12, "sell_by": 10}}
+SWING_DEFAULTS = {"signals": ["bb_bounce@15", "rsi_rev@5"], "agree": 2, "max_price": 0.40, "min_price": 0.10, "stake": 5.0,
+                  "entries": 1, "buy_until": 5, "target": 0.70, "stop": None, "flip": False, "sell_by": 1}
 
-# The rows of a variant's box (e). Values are the variant's own; 0 is "off" in a cap.
+# The rows of a variant's box (e). Values are the variant's own; 0 is "off" in a cap. Every rule holds every field; the
+# editor shows, and settings_of compares, those of its kind (rows_for, settings_of).
 RULE_SETTINGS = [
+    Setting("rule", "style", "kind", kind="pick", group="KIND",
+            what="favorites: buys the favorite at set minutes and holds it to the result. swing: buys the side its signals "
+                 "point to while it is cheap, and sells it once it is worth more"),
+    Setting("rule", "timeframe", "timeframe", kind="pick",
+            what="the markets it trades: Kalshi's hourly above/below ladders, or the 15-minute up/down markets"),
     Setting("rule", "band_lo", "band low", 0.50, 0.98, 0.01, kind="p", group="RULE",
             what="the favorite's mid must be at least this"),
     Setting("rule", "band_hi", "band high", 0.51, 0.99, 0.01, kind="p", what="the favorite's mid must be below this"),
@@ -59,12 +73,90 @@ RULE_SETTINGS = [
             what="$ it may lose since midnight before it stops for the day; live turns off"),
     Setting("rule", "paper_capital", "paper start", 100, 1_000_000, 100, group="PAPER",
             what="the cash it starts with; it never buys more than it has left"),
+    Setting("rule", "signals", "signals", kind="signals", group="SIGNALS",
+            what="the chart signals it reads, each an indicator on one candle size, read as up, down or neither"),
+    Setting("rule", "agree", "must agree", 1, 28, 1, kind="n",
+            what="how many of its signals must point the same way, and more of them than point the other way"),
+    Setting("rule", "max_price", "max price", 0.05, 0.60, 0.01, kind="p", group="BUY",
+            what="the most it pays for the side it buys: up buys YES, down buys NO"),
+    Setting("rule", "min_price", "min price", 0.01, 0.50, 0.01, kind="p",
+            what="the least it pays: a side cheaper than this is skipped"),
+    Setting("rule", "stake", "a buy", 1, 500, 1,
+            what="$ a buy spends: contracts are this over the price, whole ones"),
+    Setting("rule", "entries", "buys a market", 1, 6, 1, kind="n",
+            what="most buys in one market (one event) a period; it holds one position at a time"),
+    Setting("rule", "buy_until", "stop buying", 1, 50, 1, kind="n",
+            what="minutes before the close it stops buying (15 minutes: at most 12)"),
+    Setting("rule", "target", "target", 0.20, 0.99, 0.01, kind="p", group="SELL",
+            what="sells once the side it holds can be sold (its bid) for this much"),
+    Setting("rule", "stop", "stop", 0.01, 0.50, 0.01, kind="pcap",
+            what="sells once its bid falls to this; off: never"),
+    Setting("rule", "flip", "sell on a flip", kind="bool",
+            what="sells once its signals agree the other way"),
+    Setting("rule", "sell_by", "sell by", 0, 30, 1, kind="cap",
+            what="minutes before the close it sells what is left (15 minutes: at most 10); off: holds it to the result"),
 ]
 SIZES = ("contracts", "max_hour_cost", "paper_capital")   # what variants saved before 2026-11-23 evening took from config.json
 LIMITS = ("max_risk", "max_order", "day_loss")            # and before 2026-11-24
 FILLED = (*SIZES, *LIMITS)
 RULE = {r.name: r for r in RULE_SETTINGS}
 FIELDS = tuple(RULE)
+MAY_BE_OFF = ("cap", "max_vol", "stop", "sell_by")       # None is off
+MULTI = ("slots", "coins", "signals")                    # rows that are a set of choices
+COMMON = ("style", "timeframe", "series", "grow", *LIMITS, "paper_capital")
+FAV_FIELDS = ("band_lo", "band_hi", "minutes", "max_spread", "cap", "max_vol", "contracts", "max_hour_cost")
+SWING_FIELDS = tuple(SWING_DEFAULTS)
+# the editor's rows of each kind, in order; a row's group heading shows where its group starts in that kind's list
+_ROWS = {"fav": ("style", "timeframe", "band_lo", "band_hi", "minutes", "max_spread", "series", "cap", "max_vol", "contracts",
+                 "max_hour_cost", "grow", *LIMITS, "paper_capital"),
+         "swing": ("style", "timeframe", "series", "signals", "agree", "max_price", "min_price", "stake", "entries", "buy_until",
+                   "target", "stop", "flip", "sell_by", "grow", *LIMITS, "paper_capital")}
+_GROUPS = {"swing": {"series": "", "grow": "SIZE"}}
+
+
+def full(rule: dict) -> dict:
+    """A rule with every field: one from before kinds and timeframes (2026-11-29) is an hourly favorites rule, with the
+    swing settings at their defaults."""
+    tf = rule.get("timeframe", "1h")
+    base = {"style": "fav", "timeframe": "1h", **copy.deepcopy(SWING_DEFAULTS), "buy_until": 3 if tf == "15m" else 5}
+    return {**base, **copy.deepcopy(rule)}
+
+
+def rows_for(rule: dict) -> list:
+    """The editor's rows for a rule of its kind."""
+    import dataclasses
+    style = rule.get("style", "fav") if rule.get("style") in _ROWS else "fav"
+    out = []
+    for name in _ROWS[style]:
+        r = RULE[name]
+        g = _GROUPS.get(style, {}).get(name)
+        out.append(dataclasses.replace(r, group=g) if g is not None else r)
+    return out
+
+
+def slot_choices(tf: str) -> tuple:
+    return SLOT_CHOICES_15 if tf == "15m" else SLOT_CHOICES
+
+
+def coin_choices(tf: str) -> tuple:
+    return tuple(SERIES15 if tf == "15m" else SERIES)
+
+
+def retimed(rule: dict, tf: str) -> dict:
+    """The rule on timeframe tf: its coins the same coins' series there, its slots and stop buying that timeframe's
+    defaults, sell by within its bounds."""
+    out = full(rule)
+    if out["timeframe"] == tf:
+        return out
+    coins = []
+    for c in out["series"]:
+        s = series_for(c, tf)
+        if s not in coins:
+            coins.append(s)
+    out.update(timeframe=tf, series=coins, minutes=list(SLOTS_DEFAULT[tf]), buy_until=3 if tf == "15m" else 5)
+    if out["sell_by"] is not None:
+        out["sell_by"] = min(out["sell_by"], MOST[tf]["sell_by"])
+    return out
 
 
 def keyish(name: str) -> str:
@@ -73,14 +165,40 @@ def keyish(name: str) -> str:
     return ("v" + base if not base[0].isalpha() else base)[:NAME_MAX].strip("-")
 
 
-def check(field: str, value, rule: dict):
-    """The value as it will be stored in rule, or ValueError with a message the screen can show."""
+def check(field: str, value, rule: dict, base: dict | None = None):
+    """The value as it will be stored in rule, or ValueError with a message the screen can show. rule: the draft as it
+    will be; base: the rule it starts from (its own slots may stay on the same timeframe)."""
     r = RULE.get(field)
     if r is None:
         raise ValueError(f"{field!r} is not part of a rule")
+    base = base or rule
+    tf = rule.get("timeframe", "1h")
+    if r.kind == "pick":
+        ok = [k for k, _ in PICKS[field]]
+        if value not in ok:
+            raise ValueError(f"{r.label} must be one of {', '.join(ok)}")
+        return value
+    if r.kind == "signals":
+        if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
+            raise ValueError("signals must be a list of signals")
+        bad = [x for x in value if x not in SIGNALS]
+        if bad:
+            raise ValueError(f"{bad[0]} is not a signal")
+        if not value:
+            raise ValueError("at least one signal stays on")
+        return [s for s in SIGNALS if s in value]
+    if r.kind == "pcap":
+        if value is None or value == 0:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+            raise ValueError(f"{r.label} must be a number")
+        if not r.lo - 1e-9 <= value <= r.hi + 1e-9:
+            raise ValueError(f"{r.label} must be between {r.lo * 100:.0f}¢ and {r.hi * 100:.0f}¢, or off")
+        return round(float(value), 2)
     if r.kind in ("slots", "coins"):
-        # a slot the rule already has (config.json's may be any minute) may stay, whether or not the screen offers it
-        ok = tuple(sorted({*SLOT_CHOICES, *rule["minutes"]}, reverse=True)) if r.kind == "slots" else tuple(SERIES)
+        # a slot the rule already has (config.json's may be any minute) may stay on its timeframe, offered or not
+        keep = base.get("minutes", []) if base.get("timeframe", "1h") == tf else []
+        ok = tuple(sorted({*slot_choices(tf), *keep}, reverse=True)) if r.kind == "slots" else coin_choices(tf)
         if not isinstance(value, list) or any(isinstance(x, bool) or x not in ok for x in value):
             raise ValueError(f"{r.label} must be chosen from {', '.join(map(str, ok))}")
         if not value:
@@ -97,7 +215,7 @@ def check(field: str, value, rule: dict):
     if not r.lo - 1e-9 <= value <= r.hi + 1e-9:
         raise ValueError(f"{r.label} must be between {r.lo:g} and {r.hi:g}")
     if r.kind == "cap":
-        value = int(value) if field == "cap" else round(float(value), 1)
+        value = round(float(value), 1) if field == "max_vol" else int(value)
         return value or None
     if r.kind == "n":
         return float(int(value))
@@ -113,23 +231,46 @@ def checked(changes, rule: dict) -> dict:
     """A whole draft, as it will be stored, or ValueError. The band's two ends are judged by where both end up."""
     if not isinstance(changes, dict):
         raise ValueError("the changes are not a list of settings")
-    ends = {**rule, **{f: changes[f] for f in ("band_lo", "band_hi") if f in changes}}
+    rule = full(rule)
+    tf = changes.get("timeframe", rule["timeframe"])
+    ends = {**rule, "timeframe": tf if tf in TIMEFRAMES else rule["timeframe"],
+            **{f: changes[f] for f in ("band_lo", "band_hi") if f in changes}}
     try:
-        return {f: check(f, v, ends) for f, v in changes.items()}
+        out = {f: check(f, v, ends, rule) for f, v in changes.items()}
     except TypeError:                            # the other end of the band is not a number
         raise ValueError("the band must be two numbers") from None
+    new, moved = {**rule, **out}, "timeframe" in out and out["timeframe"] != rule["timeframe"]
+    tf = new["timeframe"]
+    name = dict(PICKS["timeframe"])[tf]
+    if (moved or "series" in out) and any(c not in coin_choices(tf) for c in new["series"]):
+        raise ValueError(f"its coins must be {name} ones")
+    keep = rule["minutes"] if not moved else []
+    if (moved or "minutes" in out) and any(m not in (*slot_choices(tf), *keep) for m in new["minutes"]):
+        raise ValueError(f"its slots must be {name} ones: {' '.join(map(str, slot_choices(tf)))}")
+    for f in ("buy_until", "sell_by"):
+        v = new[f]
+        if (moved or f in out) and v is not None and v > MOST[tf][f]:
+            raise ValueError(f"{RULE[f].label} is at most {MOST[tf][f]} minutes on {name}")
+    if {"agree", "signals"} & set(out) and new["agree"] > len(new["signals"]):
+        raise ValueError(f"must agree can't be more than its {len(new['signals'])} signals")
+    if {"min_price", "max_price"} & set(out) and new["min_price"] >= new["max_price"]:
+        raise ValueError(f"min price must stay below max price ({new['max_price'] * 100:.0f}¢)")
+    if {"stop", "target"} & set(out) and new["stop"] is not None and new["stop"] >= new["target"]:
+        raise ValueError(f"the stop must stay below the target ({new['target'] * 100:.0f}¢)")
+    return out
 
 
 def settings_of(rule: dict) -> tuple:
-    """A rule's settings as one value, for telling whether two variants would trade alike: slots and coins in any order,
-    5 and 5.0 the same."""
+    """A rule's settings as one value, for telling whether two variants would trade alike: those of its kind, slots and
+    coins in any order, 5 and 5.0 the same."""
     def one(v):
         if isinstance(v, list):
             return tuple(sorted(v, key=str))
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             return round(float(v), 6)
         return v
-    return tuple(one(rule.get(f)) for f in FIELDS)
+    rule = full(rule)
+    return tuple(one(rule.get(f)) for f in (*COMMON, *(SWING_FIELDS if rule["style"] == "swing" else FAV_FIELDS)))
 
 
 def twin(rule: dict, rules: dict, but: str = "") -> str | None:
@@ -141,9 +282,9 @@ def twin(rule: dict, rules: dict, but: str = "") -> str | None:
 def as_rule(params: tuple, contracts: float, max_hour_cost: float, limits: tuple, paper_capital: float) -> dict:
     """shadow.params()'s tuple, with the size, the limits and the paper start, as a rule."""
     lo, hi, cap, mins, spread, coins, mvol = params
-    return {"band_lo": lo, "band_hi": hi, "minutes": list(mins), "max_spread": spread, "series": list(coins),
-            "cap": cap, "max_vol": mvol, "contracts": contracts, "max_hour_cost": max_hour_cost,
-            **dict(zip(LIMITS, limits)), "paper_capital": paper_capital, "grow": False}
+    return full({"band_lo": lo, "band_hi": hi, "minutes": list(mins), "max_spread": spread, "series": list(coins),
+                 "cap": cap, "max_vol": mvol, "contracts": contracts, "max_hour_cost": max_hour_cost,
+                 **dict(zip(LIMITS, limits)), "paper_capital": paper_capital, "grow": False})
 
 
 def same(a: dict, b: dict) -> bool:
@@ -153,8 +294,24 @@ def same(a: dict, b: dict) -> bool:
 
 def describe(rule: dict, limits: bool = False) -> str:
     """A rule in a line, as the variants box and tern report say it; its limits too, if its paper keeps to them."""
+    rule = full(rule)
+    if rule["style"] == "swing":
+        sigs = " + ".join(signal_label(s) for s in rule["signals"])
+        sell = [f"sells at {rule['target'] * 100:.0f}¢"] + ([f"stop {rule['stop'] * 100:.0f}¢"] if rule["stop"] else []) + \
+            (["on a flip"] if rule["flip"] else []) + ([f"by {rule['sell_by']}m"] if rule["sell_by"] else ["else holds to the result"])
+        out = [f"swing {rule['timeframe']}", f"{sigs} ({rule['agree']} of {len(rule['signals'])})",
+               f"buys {rule['min_price'] * 100:.0f}-{rule['max_price'] * 100:.0f}¢",
+               f"${rule['stake']:g} a buy" + (f", {rule['entries']} a market" if rule["entries"] > 1 else ""),
+               ", ".join(sell), " ".join(coin(c) for c in rule["series"])]
+        if rule.get("grow"):
+            out.append("grows with its purse")
+        if limits:
+            out.append(f"risk ${rule['max_risk']:g} · order ${rule['max_order']:g} · day -${rule['day_loss']:g}")
+        return " · ".join(out)
     out = [f"{rule['band_lo'] * 100:.0f}-{rule['band_hi'] * 100:.0f}¢", "slots " + " ".join(str(m) for m in rule["minutes"]),
            f"≤{rule['max_spread'] * 100:.0f}¢ wide", " ".join(coin(c) for c in rule["series"])]
+    if rule["timeframe"] == "15m":
+        out.append("15m")
     if rule.get("cap"):
         out.append(f"{rule['cap']} a strike")
     if rule.get("max_vol"):
@@ -190,6 +347,16 @@ def why_bad(rule) -> str:
         return "its most volatility is not a number"
     if not isinstance(rule["grow"], bool):
         return "its grows with its purse is not on or off"
+    if rule["style"] not in dict(PICKS["style"]) or rule["timeframe"] not in TIMEFRAMES:
+        return "its kind or timeframe is not one there is"
+    if not isinstance(rule["signals"], list) or not rule["signals"] or any(s not in SIGNALS for s in rule["signals"]):
+        return "its signals are not ones there are"
+    if not all(num(rule[f]) for f in ("agree", "max_price", "min_price", "stake", "entries", "buy_until", "target")):
+        return "a swing setting is not a number"
+    if rule["stop"] is not None and not num(rule["stop"]) or rule["sell_by"] is not None and not num(rule["sell_by"]):
+        return "its stop or sell by is not a number"
+    if not isinstance(rule["flip"], bool):
+        return "its sell on a flip is not on or off"
     if not all(num(rule[f]) and rule[f] >= 0 for f in FILLED):     # (a size of 0, config.json's only, buys nothing)
         return "its size, limits or paper start is not a number"
     return ""
@@ -202,7 +369,7 @@ def _loaded(key, d, sizes: dict) -> dict | None:
         return None
     if isinstance(d.get("rule"), dict):
         had = all(f in d["rule"] for f in LIMITS)
-        d = {"paper_limits": had, **d, "rule": {**sizes, "grow": False, **d["rule"]}}   # (grow: from 2026-11-28)
+        d = {"paper_limits": had, **d, "rule": full({**sizes, "grow": False, **d["rule"]})}   # (grow: 11-28; kinds: 11-29)
     if why_bad(d.get("rule")):
         return None
     if not isinstance(d.get("deleted", False), bool):

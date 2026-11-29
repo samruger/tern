@@ -129,6 +129,12 @@ def show(key: str, v) -> str:
     """A setting's value the way the screen and the report say it: 82¢, 25 20 15, BTC ETH, on, 5."""
     r = LABELS.get(key) or cfgmod.setting(key)
     kind = r.kind if r else ""
+    if kind == "pick":
+        return dict(varmod.PICKS[r.name]).get(v, str(v))
+    if kind == "signals":
+        return " + ".join(varmod.signal_label(s) for s in v or [])
+    if kind == "pcap":
+        return f"{v * 100:.0f}¢" if v else "off"
     if kind == "bool" or isinstance(v, bool):
         return "on" if v else "off"
     if kind == "p":

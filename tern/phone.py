@@ -406,7 +406,10 @@ def help_page(scr, arg) -> dict:
 
 def setting_row(scr, r, value, about: list) -> dict:
     """One setting as the app draws it. value: the setting's own (a list for slots and coins, None for a cap that is off)."""
-    choices = [[k, v] for k, v in dash.LOG_FILTERS.items()] if r.kind == "choice" else scr.set_choices(r) if r.kind in ("slots", "coins") else []
+    choices = [[k, v] for k, v in dash.LOG_FILTERS.items()] if r.kind == "choice" else \
+        [[k, v] for k, v in varmod.PICKS[r.name]] if r.kind == "pick" else \
+        [[s, varmod.signal_label(s)] for s in scr.set_choices(r)] if r.kind == "signals" else \
+        scr.set_choices(r) if r.kind in ("slots", "coins") else []
     return {"key": r.key, "label": r.label, "value": value, "shown": scr.set_fmt(r, value), "kind": r.kind, "lo": r.lo, "hi": r.hi,
             "step": r.step, "choices": choices, "about": [[a, b] for a, b in about], "risk": r.risk}
 
@@ -433,11 +436,11 @@ def edit_page(scr, arg) -> dict:
     rule = v.get("rule") or {}
     ctx = {"vol": None, "price": None, "limits": v.get("paper_limits", False), "name": scr.vn(v["name"])}
     told = None
-    if all(rule.get(f.name) is not None for f in varmod.RULE_SETTINGS if f.name not in ("cap", "max_vol")):
+    if all(rule.get(f.name) is not None for f in varmod.RULE_SETTINGS if f.name not in varmod.MAY_BE_OFF):
         ctx["vol"], ctx["price"] = scr.vols(rule["series"]), scr.price(rule["series"][0])
         told = {"cap": None, "max_vol": None, **rule}
     rows = []
-    for f in varmod.RULE_SETTINGS:
+    for f in varmod.rows_for(rule):
         try:
             about = aboutmod.rule(f.name, told, ctx) if told else []
         except (KeyError, TypeError, ValueError):

@@ -3065,7 +3065,7 @@ class ScreenVariants(Rig, unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             k, scr = self.setup(d)
             self.open()
-            self.assertEqual([r.group for r in scr.set_rows() if r.group], ["RULE", "SIZE", "LIMITS", "PAPER"])
+            self.assertEqual([r.group for r in scr.set_rows() if r.group], ["KIND", "RULE", "SIZE", "LIMITS", "PAPER"])
             self.assertIn("RULE  band80  built in", self.text())
             self.press(self.curses.KEY_RIGHT, self.curses.KEY_RIGHT)           # band low is the first row
             self.row("contracts"); self.press("1", "9", 10)
@@ -4623,8 +4623,8 @@ class Phone(Rig, unittest.TestCase):
             json.dumps(data)
             rule = scr.vrow("mine")["rule"]
             self.assertEqual(data["from"], "mine")
-            self.assertEqual([r["key"] for r in data["rows"]], [s.key for s in varmod.RULE_SETTINGS])
-            for r, s in zip(data["rows"], varmod.RULE_SETTINGS):
+            self.assertEqual([r["key"] for r in data["rows"]], [s.key for s in varmod.rows_for(rule)])
+            for r, s in zip(data["rows"], varmod.rows_for(rule)):
                 self.assertEqual(r["value"], rule.get(s.name))
                 self.assertEqual(r["shown"], scr.set_fmt(s, rule.get(s.name)))
                 self.assertTrue(r["about"])
@@ -6302,7 +6302,8 @@ class Limits(Rig, unittest.TestCase):
             box = lambda: self.text().splitlines()[:-1]                        # (without the status line and its clock)
             first = box()
             self.assertRegex("".join(scr.s.ch[28]), r" 1-\d+ of \d+ ")
-            self.press(c.KEY_NPAGE); self.assertNotEqual(box(), first); self.assertEqual((scr.set_sel, scr.overlay), (0, "edit"))
+            at = scr.set_sel                                                    # the rule's first row
+            self.press(c.KEY_NPAGE); self.assertNotEqual(box(), first); self.assertEqual((scr.set_sel, scr.overlay), (at, "edit"))
             self.press(c.KEY_DOWN); self.press(c.KEY_UP); self.assertEqual(box(), first)   # another setting starts at its top
             x = scr.rects["about"][1] + 3
             scr.wheel(10, x, 1); scr.draw(); self.assertNotEqual(box(), first)
@@ -6782,6 +6783,102 @@ class Timeframes(Rig, unittest.TestCase):
             self.assertIn("KXBTC15M", fetched)
             self.assertIn("KXBTCD", fetched)
             self.assertFalse([l for l in k.logs if "unknown series" in l[2]])
+
+
+
+OLD_RULE = {"band_lo": 0.8, "band_hi": 0.95, "minutes": [25, 20, 15, 10], "max_spread": 0.02, "series": ["KXBTCD"], "cap": None,
+            "max_vol": None, "contracts": 5.0, "max_hour_cost": 60.0, "grow": False, "max_risk": 100.0, "max_order": 25.0,
+            "day_loss": 30.0, "paper_capital": 1000.0}      # a rule as variants.json held them before 2026-11-29
+
+
+class SwingRules(unittest.TestCase):
+    """A rule's kind (favorites or swing), its timeframe, and the swing settings."""
+
+    def test_an_old_rule_loads_as_a_1h_favorites_rule_and_twins_as_before(self):
+        from tern import variants as varmod
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "variants.json")
+            with open(path, "w") as fh:
+                json.dump({"variants": {"mine": {"rule": OLD_RULE, "title": "mine", "paper_limits": True}}, "off": []}, fh)
+            before = open(path).read()
+            vs = varmod.VariantSet(d)
+            vs.keep_filled()
+            self.assertEqual(open(path).read(), before)                         # not rewritten
+            r = vs.rule("mine")
+            self.assertEqual((r["style"], r["timeframe"]), ("fav", "1h"))
+            self.assertEqual({f: r[f] for f in varmod.SWING_FIELDS}, varmod.SWING_DEFAULTS)
+            self.assertEqual({k: r[k] for k in OLD_RULE}, OLD_RULE)
+            other = {**r, "target": 0.9, "signals": ["macd@60"]}                # swing fields don't make a favorites rule different
+            self.assertEqual(varmod.twin(other, {"mine": r}), "mine")
+            self.assertIsNone(varmod.twin({**r, "band_lo": 0.81}, {"mine": r}))
+            self.assertIsNone(varmod.twin({**r, "timeframe": "15m", "series": ["KXBTC15M"]}, {"mine": r}))
+
+    def test_retimed_maps_coins_and_slots_both_ways(self):
+        from tern import variants as varmod
+        r = varmod.full(OLD_RULE)
+        q = varmod.retimed(r, "15m")
+        self.assertEqual((q["timeframe"], q["series"], q["minutes"], q["buy_until"]), ("15m", ["KXBTC15M"], [10, 5, 3], 3))
+        back = varmod.retimed(q, "1h")
+        self.assertEqual((back["timeframe"], back["series"], back["minutes"], back["buy_until"]), ("1h", ["KXBTCD"], [25, 20, 15, 10], 5))
+        self.assertEqual(varmod.slot_choices("15m"), (12, 10, 8, 5, 3, 2, 1))
+        self.assertEqual(varmod.slot_choices("1h"), (30, 25, 20, 15, 10, 5))
+
+    def test_check_swing_fields(self):
+        from tern import variants as varmod
+        r = varmod.full({**OLD_RULE, "style": "swing"})
+        bad = [({"signals": ["nope@15"]}, "signal"), ({"signals": []}, "at least one"), ({"agree": 3}, "agree"),
+               ({"min_price": 0.45}, "min"), ({"stop": 0.75}, "stop"), ({"style": "maker"}, "kind"),
+               ({"timeframe": "15m"}, "coins"), ({"timeframe": "15m", "series": ["KXBTC15M"], "minutes": [25]}, "slots"),
+               ({"timeframe": "15m", "series": ["KXBTC15M"], "minutes": [5], "buy_until": 20}, "stop buying")]
+        for changes, word in bad:
+            with self.assertRaises(ValueError, msg=changes) as cm:
+                varmod.checked(changes, r)
+            self.assertIn(word, str(cm.exception), changes)
+        ok = varmod.checked({"signals": ["macd@15", "ema@60", "ichimoku@30"], "agree": 2, "stop": 0.15, "flip": True, "sell_by": None}, r)
+        self.assertEqual(ok["stop"], 0.15); self.assertIsNone(ok["sell_by"])
+        self.assertEqual(ok["signals"], ["ichimoku@30", "macd@15", "ema@60"])  # in the table's order
+
+    def test_describe_swing(self):
+        from tern import variants as varmod
+        r = varmod.full({**OLD_RULE, "style": "swing", "timeframe": "15m", "series": ["KXBTC15M"], "minutes": [10, 5, 3]})
+        r.update(signals=["bb_bounce@15", "rsi_rev@5"], agree=2, stop=0.15, sell_by=1)
+        self.assertEqual(varmod.describe(r), "swing 15m · bollinger bounce 15m + rsi reversal 5m (2 of 2) · buys 10-40¢ · "
+                                             "$5 a buy · sells at 70¢, stop 15¢, by 1m · BTC")
+        self.assertTrue(varmod.describe(varmod.full(OLD_RULE)).startswith("80-95¢"))
+        self.assertIn(" · 15m", varmod.describe(varmod.retimed(varmod.full(OLD_RULE), "15m")))
+
+    def test_an_own_swing_rule_is_kept_whole(self):
+        from tern import shadow, variants as varmod
+        from tern.config import Config
+        with tempfile.TemporaryDirectory() as d:
+            own = shadow.own_set(d)
+            rule = varmod.retimed(varmod.full({**OLD_RULE, "style": "swing", "target": 0.8}), "15m")
+            own.add(rule, "sw")
+            got = shadow.rule_of("sw", Config(), own)
+            self.assertEqual((got["style"], got["timeframe"], got["target"], got["series"]), ("swing", "15m", 0.8, ["KXBTC15M"]))
+            self.assertEqual(shadow.style_of("sw", own), "swing"); self.assertEqual(shadow.style_of("base", own), "fav")
+            self.assertNotIn(10, shadow.all_minutes(Config().strategy, own)[4:])   # a swing variant adds no slots
+            self.assertIn("KXBTC15M", shadow.all_coins(Config().strategy, own))
+            base = shadow.rule_of("base", Config(), own)
+            self.assertEqual((base["style"], base["timeframe"]), ("fav", "1h"))
+
+    def test_values_show_as_the_screen_says_them(self):
+        from tern import names
+        self.assertEqual(names.show("rule.style", "swing"), "swing")
+        self.assertEqual(names.show("rule.timeframe", "15m"), "15 minutes")
+        self.assertEqual(names.show("rule.signals", ["macd@15", "ema@60"]), "macd 15m + ema trend 60m")
+        self.assertEqual(names.show("rule.stop", None), "off")
+        self.assertEqual(names.show("rule.stop", 0.15), "15¢")
+        self.assertEqual(names.show("rule.sell_by", None), "off")
+
+    def test_the_editor_rows_follow_the_kind(self):
+        from tern import variants as varmod
+        fav = [r.name for r in varmod.rows_for(varmod.full(OLD_RULE))]
+        swing = [r.name for r in varmod.rows_for(varmod.full({**OLD_RULE, "style": "swing"}))]
+        self.assertEqual(fav[:3], ["style", "timeframe", "band_lo"]); self.assertEqual(swing[:3], ["style", "timeframe", "series"])
+        self.assertIn("band_lo", fav); self.assertNotIn("signals", fav)
+        self.assertIn("signals", swing); self.assertNotIn("band_lo", swing); self.assertNotIn("contracts", swing)
+        self.assertIn("grow", swing); self.assertIn("paper_capital", swing)
 
 
 if __name__ == "__main__":

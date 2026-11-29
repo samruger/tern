@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from .book import taker_fee
 from .config import coin
+from .indicators import INDICATORS, SIGNALS
 
 cents = lambda p: f"{p * 100:.0f}¢"
 
@@ -17,21 +18,103 @@ def few(n, one: str, more: str | None = None) -> str:
     return f"{n:,g} {one if n == 1 else more or one + 's'}"
 
 
-def _clock(m) -> str:
+def _clock(m, tf: str = "1h") -> str:
+    if tf == "15m":
+        return f"{m:g} min before"
     return f":{60 - m:02g}" if 0 < m < 60 else f"{m:g} min before"
 
 
 def rule(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
     """A variant's setting. r: the draft's values. c: coins' volatility now (vol), and whether the variant the draft starts
     from keeps to its limits on paper (limits) and its name (name)."""
+    from .variants import full
+    r = full(r)
     out = _rule(key, r, c)
     if r.get("grow") and key in ("contracts", "max_hour_cost", "max_risk", "max_order", "day_loss"):
         out.append(("note", "It grows with its purse: this is its size at its paper start, and on paper it moves with the purse."))
     return out
 
 
+def _swing(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
+    """The kind, the timeframe and the swing settings."""
+    T, F, N, H = "text", "fact", "note", "head"
+    tf, lo, hi, tgt = r.get("timeframe", "1h"), r["min_price"], r["max_price"], r["target"]
+    n = max(1, int(r["stake"] / max(hi, .01)))
+    period = "15 minutes" if tf == "15m" else "hour"
+    if key == "style":
+        return [(T, "favorites buys the favorite side (the one over 50¢) at set minutes before the close and holds it to the result."),
+                (T, "swing reads chart signals. When enough of them point up it buys YES, when they point down it buys NO, either "
+                    "way only while that side is cheap (between its min and max price). It sells that side once its price has "
+                    "risen to the target, or at a stop, a flip of its signals, or a set time before the close."),
+                (N, "Changing it changes which settings the variant has: saved, it is a new variant with an empty record.")]
+    if key == "timeframe":
+        return [(T, "1 hour trades Kalshi's hourly above/below markets: a ladder of strikes for each coin, closing on the hour."),
+                (T, "15 minutes trades the 15-minute up/down markets: one market a coin every quarter hour, which settles YES (up) "
+                    "when the coin ends at or above the price it started the quarter at. Fees are worked out the same way."),
+                (N, "Switching it moves the coins to that timeframe's markets and sets its slots and its stop buying to that "
+                    "timeframe's defaults. A quarter hour counts toward the clock hour it ends in, so hours and days on the "
+                    "gate mean the same on both.")]
+    if key == "signals":
+        out = [(T, "Each signal is one indicator on one candle size, from Kraken's charts, read as up, down or neither. Only "
+                   "closed candles are read, so a signal doesn't change while a candle forms."), (H, "WHAT THEY READ")]
+        out += [(F, f"{lab}: {what}") for _, lab, what in INDICATORS]
+        out += [(N, "Each comes in 5, 15, 30 and 60-minute candles. With no fresh candles a variant reads nothing: it buys "
+                    "nothing, and its exits other than a flip still run.")]
+        return out
+    if key == "agree":
+        k = len(r["signals"])
+        return [(T, "How many of its signals must point the same way before it buys, and more of them must point that way than "
+                    "the other. A signal reading neither counts for neither side."),
+                (T, "All of them is the strictest: fewer buys. One is the loosest: any signal can start a buy."),
+                (H, "NOW"), (F, f"{r['agree']} of its {few(k, 'signal')} must agree.")]
+    if key == "max_price":
+        return [(T, "The most it pays a contract for the side it buys. Up buys YES, down buys NO, so this caps the price of "
+                    "whichever side the signals point to. A side costing more is passed over until it is cheaper."),
+                (T, "A cheaper side has further to rise to the target, and pays more if it does."),
+                (H, "EXAMPLE"), (F, f"At {cents(hi)} a ${r['stake']:g} buy is {few(n, 'contract')}; sold at {cents(tgt)} that is "
+                                    f"{usd(n * (tgt - hi))} before fees.")]
+    if key == "min_price":
+        return [(T, "The least it pays. A side cheaper than this is the market saying it is very unlikely, and is passed over."),
+                (T, "Lower lets in long shots: many contracts for the stake, which mostly expire at nothing.")]
+    if key == "stake":
+        return [(T, "The dollars a buy spends. Contracts are the stake over the ask, whole ones, at least one, and never more than "
+                    "the quote shows, its cash or its limits allow."),
+                (H, "EXAMPLE"), (F, f"${r['stake']:g} at {cents(lo)} is {few(max(1, int(r['stake'] / max(lo, .01))), 'contract')}; "
+                                    f"at {cents(hi)} it is {few(n, 'contract')}.")]
+    if key == "entries":
+        return [(T, f"The most buys it makes in one market in one {period}. It holds one position at a time there: after a sale it "
+                    "can buy again, up to this many times."),
+                (T, "1 buys once a market. More lets it buy again after taking a profit or a stop.")]
+    if key == "buy_until":
+        return [(T, "Minutes before the close it stops buying. Its exits keep running until the close."),
+                (T, "Close to the close the outcome is nearly decided and prices jump: a late buy has little time to reach its target."),
+                (N, "At most 12 on 15 minutes, 50 on 1 hour.")]
+    if key == "target":
+        fee = taker_fee(n, tgt)
+        return [(T, "It sells once the side it holds can be sold for this much: the bid on YES, or for NO, 1 minus YES's ask. It "
+                    "sells at that bid, as many as the bid shows; the rest are sold as more come."),
+                (H, "EXAMPLE"), (F, f"{few(n, 'contract')} bought at {cents(hi)} and sold at {cents(tgt)}: "
+                                    f"{usd(n * (tgt - hi))} before fees, and a fee on the sale of about {usd(fee)}.")]
+    if key == "stop":
+        return [(T, "It sells once the side's bid has fallen to this, to keep what is left. Off: it never sells at a loss on price, "
+                    "only by flip or time, or it holds to the result."),
+                (H, "NOW"), (F, (f"Bought at {cents(hi)}, it sells at {cents(r['stop'])}: {usd(n * (hi - r['stop']))} lost on "
+                                 f"{few(n, 'contract')}, before fees.") if r["stop"] else "Off.")]
+    if key == "flip":
+        return [(T, "On: it sells once its signals agree the other way, the same test it buys by. Off: a flip doesn't sell."),
+                (T, "Needs fresh candles: with none, a flip can't be seen.")]
+    if key == "sell_by":
+        return [(T, "Minutes before the close it sells whatever it still holds, at the bid."),
+                (T, "Off: what is still held at the close is held to the result, and pays $1 a contract or nothing."),
+                (N, "At most 10 on 15 minutes, 30 on 1 hour.")]
+    return []
+
+
 def _rule(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
     T, F, N, H = "text", "fact", "note", "head"
+    if key in ("style", "timeframe", *[k for k in ("signals", "agree", "max_price", "min_price", "stake", "entries",
+                                                   "buy_until", "target", "stop", "flip", "sell_by")]):
+        return _swing(key, r, c)
     k, hour, slots, coins = r["contracts"], r["max_hour_cost"], sorted(r["minutes"], reverse=True), r["series"]
     p = min(0.99, max(0.01, (r["band_lo"] + r["band_hi"]) / 2))          # a price in the middle of the band
     buy = k * p
@@ -50,11 +133,12 @@ def _rule(key: str, r: dict, c: dict) -> list[tuple[str, str]]:
                 (H, "EXAMPLE"), (F, f"At {cents(r['band_hi'] - .01)} a contract makes {cents(1.01 - r['band_hi'])} if it wins and loses "
                                     f"{cents(r['band_hi'] - .01)} if not: one loss undoes {(r['band_hi'] - .01) / max(.01, 1.01 - r['band_hi']):.0f} wins.")]
     if key == "minutes":
-        return [(T, "The minutes before the hourly close at which it looks at the market and buys. It does nothing between them. "
+        return [(T, f"The minutes before the {'15-minute' if r.get('timeframe') == '15m' else 'hourly'} close at which it looks at the market and buys. It does nothing between them. "
                     "At a slot it buys every favorite that fits: in the band, tight enough, with money left to spend."),
                 (T, "At an early slot there is more time for the price to move, either way. At a late one the hour is nearly "
                     "decided, and favorites cost more."),
-                (H, "NOW"), (F, f"{few(len(slots), 'slot')} an hour, at " + " ".join(_clock(m) for m in slots) +
+                (H, "NOW"), (F, f"{few(len(slots), 'slot')} a {'quarter hour' if r.get('timeframe') == '15m' else 'hour'}, at " +
+                                " ".join(_clock(m, r.get("timeframe", "1h")) for m in slots) +
                                 f". A strike in the band all that time can be bought {few(len(slots) if not r['cap'] else min(len(slots), r['cap']), 'time')}.")]
     if key == "max_spread":
         return [(T, "The spread is the gap between a strike's bid and ask. It buys at the ask, so it pays about half the spread "
