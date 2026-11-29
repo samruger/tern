@@ -588,7 +588,7 @@ class Shadow:
             self.dirty = True; self.changes += 1
             arrows = " · ".join(f"{signal_label(sid)} {ARROW.get(rd.get(sid), '·')}" for sid in rule["signals"])
             out.append(f"paper: swing {name} bought {c} {tf} {'UP' if s['side'] == 'yes' else 'DOWN'} {n:g} at "
-                       f"{unit * 100:.0f}¢ ({arrows})")
+                       f"{swingmod.cents(unit)} ({arrows})")
         for e in [e for e in self.buys if self.closes.get(e, now) < now - 3600]:
             del self.buys[e]                           # an hour after its close nothing can buy there again
         return out
@@ -601,6 +601,8 @@ class Shadow:
         if v is None or k < 1:
             return None
         fee_out = self._fee(k, v)
+        if not swingmod.worth_selling(k, v, fee_out):    # it would bring in less than the sale costs: hold it
+            return None
         if k < r["n"]:                                 # a part: its own key, so a restart keeps the rest open
             part = {**r, "n": k, "fee": r["fee"] * k / r["n"], "part": r.get("parts", 0) + 1}
             r.update(n=r["n"] - k, fee=r["fee"] - part["fee"], parts=part["part"])
@@ -613,7 +615,7 @@ class Shadow:
         part["fee"] = fee_in + fee_out
         self._close(part, pnl, exit=why, out=round(v, 4), out_ts=now, fee_out=round(fee_out, 4))
         side = "UP" if r["side"] == "yes" else "DOWN"
-        return (f"paper: swing {r['v']} sold {where} {side} {k:g} at {v * 100:.0f}¢ "
+        return (f"paper: swing {r['v']} sold {where} {side} {k:g} at {swingmod.cents(v)} "
                 f"{'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} ({why})")
 
     # ------------------------------------------------------------ settlement

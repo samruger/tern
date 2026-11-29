@@ -206,7 +206,9 @@ the result. **swing** trades in and out on chart signals:
 - **Selling.** At the side's bid (YES's bid, or for NO, 1 minus YES's ask), as many as the bid shows, once the bid
   reaches its **target**; or at its **stop**; or when its signals agree the other way, with **sell on a flip** on; or
   **sell by** minutes before the close. With sell by off, what is left is held to the result. With no bid nothing is
-  sold, and the position settles at the close. A sale pays the taker fee too, and counts as a settled entry.
+  sold, and the position settles at the close. A sale pays the taker fee too, and counts as a settled entry. A sale
+  whose fee would take half or more of what it brings in (a few contracts at a cent or less) is not made: the position
+  is held to the result instead. The 15-minute markets trade in tenths of a cent, and the log says so (0.1¢).
 - **No fresh candles, no buys.** Without fresh candles a swing variant buys nothing; its target, stop and sell by still
   run. The spot box shows what the signals read now. The 1-minute candles of every coin in use are kept in
   `runtime/candles/` for later study.

@@ -10,6 +10,18 @@ from __future__ import annotations
 from .kalshi import quote
 
 
+def cents(p: float) -> str:
+    """A price as the log says it: 35¢, or with its tenth on a market that trades in tenths (0.1¢)."""
+    c = round(p * 100, 1)
+    return f"{c:.0f}¢" if c == int(c) else f"{c:.1f}¢"
+
+
+def worth_selling(n: float, price: float, fee: float) -> bool:
+    """Whether a sale is worth its fee: not when the fee would take half or more of what it brings in (a few contracts at
+    a cent or less). Then holding costs nothing, is worth about the same, and keeps the chance at $1."""
+    return fee <= 0.5 * n * price + 1e-9
+
+
 def direction(readings: dict, ids: list, agree: int) -> int:
     """+1 when at least `agree` of the signals read up and more read up than down; -1 the other way; else 0.
     A signal with no reading (None) counts for neither."""

@@ -7128,8 +7128,8 @@ class Signals(unittest.TestCase):
 
 
 def mkt(ticker, bid, ask, bs=50, az=50, strike=100.0):
-    return {"ticker": ticker, "floor_strike": strike, "yes_bid_dollars": f"{bid:.2f}" if bid is not None else None,
-            "yes_ask_dollars": f"{ask:.2f}" if ask is not None else None, "yes_bid_size_fp": str(bs), "yes_ask_size_fp": str(az),
+    return {"ticker": ticker, "floor_strike": strike, "yes_bid_dollars": f"{bid:.4f}" if bid is not None else None,
+            "yes_ask_dollars": f"{ask:.4f}" if ask is not None else None, "yes_bid_size_fp": str(bs), "yes_ask_size_fp": str(az),
             "status": "active"}
 
 
@@ -7358,6 +7358,24 @@ class SwingPaper(unittest.TestCase):
             titles = [k.shadow.own.title(n) for n in k.shadow.own.active()]
             self.assertEqual(titles, ["bounce", "bounce-2", "cloud", "trend", "base15"])
 
+    def test_it_never_sells_for_less_than_the_sale_costs(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d)
+            self.step(sh, 0.33, 0.35, 9_000.0)
+            notes = self.step(sh, 0.001, 0.02, 10_000.0 - 50)                  # sell by is due, but 14 × 0.1¢ is under the fee
+            self.assertEqual(notes, [])
+            self.assertEqual(len(self.mine(sh)), 1)                            # held to the result instead
+            notes = self.step(sh, 0.12, 0.14, 10_000.0 - 40)                   # a bid worth selling into: the stop (15¢) sells
+            self.assertRegex(notes[0], r"^paper: swing sw sold BTC 15m UP 14 at 12¢ -\$3\.\d\d \(stop\)$")
+
+    def test_a_sub_cent_price_is_said_with_its_tenth(self):
+        with tempfile.TemporaryDirectory() as d:
+            sh = self.make(d, stop=None)
+            self.step(sh, 0.33, 0.35, 9_000.0, az=500)
+            sh.rows[0]["n"] = 1000.0                                           # (a big position: a 0.5¢ sale is worth the fee)
+            notes = self.step(sh, 0.005, 0.02, 10_000.0 - 50)
+            self.assertIn(" at 0.5¢ ", notes[0])
+
     def test_a_variant_turned_off_still_sells_what_it_holds(self):
         with tempfile.TemporaryDirectory() as d:
             sh = self.make(d)
@@ -7451,6 +7469,15 @@ class SwingLive(unittest.TestCase):
             self.quote(k, 0.27, 0.29)                                          # NO now sells for 71¢
             k._swing_live(self.now + 60, k.gate())
             self.assertEqual(self.sent[1], (self.T, "bid", 14.0, 0.29))
+
+    def test_live_holds_rather_than_sell_for_its_fee(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._swing_live(self.now, k.gate())
+            self.quote(k, 0.001, 0.02)                                         # the stop is due, at 0.1¢
+            k._swing_live(self.now + 60, k.gate())
+            self.assertEqual(len(self.sent), 1)                                # only the buy
+            self.assertIn(self.T, k.swing_live)
 
     def test_what_it_holds_survives_a_restart(self):
         from tern import engine

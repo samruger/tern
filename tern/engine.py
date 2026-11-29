@@ -825,8 +825,8 @@ class Desk:
                 continue
             v, size = swingmod.value(h, m)
             n = float(int(min(held, size)))
-            if n < 1:
-                continue
+            if n < 1 or not swingmod.worth_selling(n, v, taker_fee(n, v, self.cfg.taker_fee)):
+                continue                             # (a sale that brings in less than its fee: hold it to the result)
             delta, px = (-n, v) if h["side"] == "yes" else (n, 1 - v)   # sell YES at its bid; for NO buy YES back at its ask
             try:
                 rec = self._exec(book, t, delta, px, size, "swing")
@@ -841,7 +841,7 @@ class Desk:
                 got = abs(rec["delta"])
                 h["n"] -= got
                 self.log(f"live: swing {self.vname(h['v'])} sold {cfgmod.coin(h['series'])} {cfgmod.timeframe_of(h['series'])} "
-                         f"{'UP' if h['side'] == 'yes' else 'DOWN'} {got:g} at {v * 100:.0f}¢ ({why})", "live")
+                         f"{'UP' if h['side'] == 'yes' else 'DOWN'} {got:g} at {swingmod.cents(v)} ({why})", "live")
                 if h["n"] < 1:
                     del self.swing_live[t]
                 self._save_state()
@@ -879,7 +879,7 @@ class Desk:
                 self.swing_live[s["ticker"]] = {"v": var, "side": s["side"], "n": got, "cost": s["unit"], "event": e["event"],
                                                 "series": series, "close": e["close"]}
                 self.log(f"live: swing {self.vname(var)} bought {cfgmod.coin(series)} {cfgmod.timeframe_of(series)} "
-                         f"{'UP' if s['side'] == 'yes' else 'DOWN'} {got:g} at {s['unit'] * 100:.0f}¢", "live")
+                         f"{'UP' if s['side'] == 'yes' else 'DOWN'} {got:g} at {swingmod.cents(s['unit'])}", "live")
                 self._save_state()
 
     def gate(self) -> dict:
