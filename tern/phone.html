@@ -194,6 +194,7 @@
     for (const k of ["text", "grey", "key", "head", "fill", "tab", "up", "dn", "warn", "no", "value", "variant"]) css(k, pal[t[k]]);
     css("tabtext", pal[t.tab_text]);
   }
+  const PAGE_MADE = "29 Nov, cards and tiles";      // which version of this page is open: the menu says it
   const PAGE = { contract: "contract", variant: "variants", edit: "variants", report: "reports", home: "spot" };     // whose color a page has
   const pageColor = p => pal[theme.border[PAGE[p] || p]];
 
@@ -867,7 +868,8 @@
     const at = parent(route().page), m = (last || {}).menu || {}, coin = last && last.coins.find(c => c.series === last.series);
     const facts = { ...m, home: coin ? [`${coin.coin} $${coin.px}`, ""] : ["", ""] };
     const list = el("div.list", {}, NAMES.map(n => el("a.row", { href: "#/" + n, cls: n === at ? "on" : "", "aria-current": n === at ? "page" : null, style: { "--c": pageColor(n) } }, el("span.grow.name", {}, n), facts[n] && el("span", { cls: facts[n][1] || "quiet" }, facts[n][0]))),
-      el("a.row", { href: "/ui/full" }, el("span.grow.name", {}, "full screen"), el("span.quiet", {}, "the desk's layout")), look.login && el("a.row", { href: "/logout" }, el("span.grow.name", {}, "sign out")));
+      el("a.row", { href: "/ui/full" }, el("span.grow.name", {}, "full screen"), el("span.quiet", {}, "the desk's layout")), look.login && el("a.row", { href: "/logout" }, el("span.grow.name", {}, "sign out")),
+      el("p.quiet.small", { style: { "text-align": "center", margin: "14px 0 0" } }, `this page: ${PAGE_MADE}`));
     if (menu.firstChild) morph(menu.firstChild, list); else menu.append(list);
   }
   function showMenu(on) {
