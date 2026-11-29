@@ -23,6 +23,7 @@ from .record import Recorder
 from . import merge as mergemod
 from . import candles as candlesmod
 from . import indicators as indmod
+from . import swing as swingmod
 from . import names as namesmod
 from . import reports as reportsmod
 from . import shadow as shadowmod
@@ -312,6 +313,9 @@ class Desk:
         self.day = st.get("day", {})                 # live daily-loss anchor {date, equity}
         self.meta = st.get("meta", {})               # ticker -> {event, strike, close, series}
         self.ev_close = st.get("ev_close", {})       # event -> close time, for pruning
+        sw = st.get("swing_live", {})                # ticker -> what a swing variant holds there live
+        self.swing_live = {t: v for t, v in sw.items() if isinstance(v, dict) and isinstance(v.get("v"), str)} \
+            if isinstance(sw, dict) else {}
 
     def _history(self, name: str, seed: list | None, keep: int) -> list:
         """The last `keep` lines of a history file. A missing file is first written from `seed`."""
@@ -362,10 +366,11 @@ class Desk:
         self._append_history("live-curve.jsonl", self.live.new_curve)
         # Only what cannot be asked for again is saved: meta for strikes still owed a settlement (the rest of
         # meta comes back with the first market fetch).
-        keep = set(self.live.pos) | {r["ticker"] for r in self.shadow.rows}
+        keep = set(self.live.pos) | {r["ticker"] for r in self.shadow.rows} | set(self.swing_live)
         st = {"live": self.live.to_dict(),
               "slots": {k: sorted(v) for k, v in self.slots.items()}, "hour_cost": self.hour_cost, "taken": self.taken,
-              "day": self.day, "meta": {t: m for t, m in self.meta.items() if t in keep}, "ev_close": self.ev_close}
+              "day": self.day, "meta": {t: m for t, m in self.meta.items() if t in keep}, "ev_close": self.ev_close,
+              "swing_live": self.swing_live}
         text = json.dumps(st, separators=(",", ":"))
         if text != self._saved:                      # identical text: spare the disk
             _atomic_write(os.path.join(self.runtime, "state.json"), text, sync=True)
@@ -384,7 +389,8 @@ class Desk:
                     sum(round(p["q"], 6) for p in b.pos.values()))
         return (book(self.live),
                 sum(len(v) for v in self.slots.values()), len(self.slots), round(sum(self.hour_cost.values()), 6),
-                len(self.hour_cost), sum(sum(v.values()) for v in self.taken.values()), json.dumps(self.day, sort_keys=True), len(self.meta), len(self.ev_close))
+                len(self.hour_cost), sum(sum(v.values()) for v in self.taken.values()), json.dumps(self.day, sort_keys=True), len(self.meta), len(self.ev_close),
+                json.dumps(self.swing_live, sort_keys=True))
 
     def _load_log_tail(self, nbytes: int = 96_000) -> None:
         """Seed the in-memory log from the end of tern.log, newest lines first until the deque is
@@ -788,6 +794,86 @@ class Desk:
                 placed += 1
             self.log(f"{book.name}: {slot}m slot on {e['event']} ({self.vname(var)}): {len(sig)} favorites in band, {placed} bought")
             if sig:
+                self._save_state()
+
+    def _direction(self, rule: dict, coin: str, now: float) -> int:
+        """Where a swing rule's signals point for a coin now (0 when its candles are not fresh)."""
+        return swingmod.direction(indmod.readings(self.candles, coin, rule["signals"], now), rule["signals"], rule["agree"])
+
+    def _swing_live(self, now: float, gate: dict | None = None) -> None:
+        """Live's swing trading. What a swing variant bought live is sold by its exits while live is on, even after live
+        moves to another variant; with live off nothing is sent and it rides to the result. Buys only for the variant live
+        trades, past its gate. A sale is never more than live holds of that ticker."""
+        if self.mode != "live" or not self.api or not self.cfg.live.enabled:
+            return
+        own, book = self.shadow.own, self.live
+        for t, h in list(self.swing_live.items()):
+            q = book.pos.get(t, {}).get("q", 0.0)
+            held = min(h["n"], abs(q)) if q and (q > 0) == (h["side"] == "yes") else 0.0
+            if held < 1 or h.get("close", 0) < now - 60:
+                del self.swing_live[t]; continue      # settled, sold by hand, or over
+            rule = own.rule(h["v"])
+            e = self.events.get(h["series"])
+            m = next((m for m in (e or {}).get("markets", []) if m["ticker"] == t), None) if e and now - e["fetched"] <= 10 else None
+            if rule is None or m is None:
+                continue
+            why = swingmod.exit(h, m, self._direction(rule, cfgmod.coin(h["series"]), now), rule, h["close"] - now)
+            if not why:
+                continue
+            v, size = swingmod.value(h, m)
+            n = float(int(min(held, size)))
+            if n < 1:
+                continue
+            delta, px = (-n, v) if h["side"] == "yes" else (n, 1 - v)   # sell YES at its bid; for NO buy YES back at its ask
+            try:
+                rec = self._exec(book, t, delta, px, size, "swing")
+            except Unconfirmed as ex:
+                self.log(f"live swing sale on {t}: {ex}", "error"); continue
+            except KalshiError as ex:
+                self.log(f"live swing sale on {t} rejected: {ex}", "warn"); continue
+            if rec:
+                got = abs(rec["delta"])
+                h["n"] -= got
+                self.log(f"live: swing {self.vname(h['v'])} sold {cfgmod.coin(h['series'])} {cfgmod.timeframe_of(h['series'])} "
+                         f"{'UP' if h['side'] == 'yes' else 'DOWN'} {got:g} at {v * 100:.0f}¢ ({why})", "live")
+                if h["n"] < 1:
+                    del self.swing_live[t]
+                self._save_state()
+        gate = gate or self.gate()
+        var = self.live_target()["variant"]
+        rule = own.rule(var) if var in own.all else None
+        if not rule or rule.get("style") != "swing" or not self._live_rule_on(gate):
+            return
+        most, order, _ = self._limits(var)
+        for series in rule["series"]:
+            e = self.events.get(series)
+            if not e or not e["markets"] or now - e["fetched"] > 10 or e["close"] - now <= rule["buy_until"] * 60:
+                continue
+            key = f"swing|{e['event']}"
+            done = self.taken.setdefault(key, {})
+            if done.get("buys", 0) >= rule["entries"] or any(h["event"] == e["event"] for h in self.swing_live.values()):
+                continue
+            s = swingmod.buy(e["markets"], self._direction(rule, cfgmod.coin(series), now), rule)
+            if s is None:
+                continue
+            n = float(int(min(rule["stake"] / max(s["unit"], 1e-6) + 1e-9, s["size"])))
+            n = limited(n, s["unit"], book.at_risk(), most, order)
+            if n < 1:
+                continue
+            done["buys"] = done.get("buys", 0) + 1
+            self._save_state()                       # counted on disk before the order: a restart never repeats it
+            try:
+                rec = self._exec(book, s["ticker"], s["delta_sign"] * n, s["price"], s["size"], "swing")
+            except Unconfirmed as ex:
+                self.log(f"live swing buy on {s['ticker']}: {ex}", "error"); continue
+            except KalshiError as ex:
+                self.log(f"live swing buy on {s['ticker']} rejected: {ex}", "warn"); continue
+            if rec:
+                got = abs(rec["delta"])
+                self.swing_live[s["ticker"]] = {"v": var, "side": s["side"], "n": got, "cost": s["unit"], "event": e["event"],
+                                                "series": series, "close": e["close"]}
+                self.log(f"live: swing {self.vname(var)} bought {cfgmod.coin(series)} {cfgmod.timeframe_of(series)} "
+                         f"{'UP' if s['side'] == 'yes' else 'DOWN'} {got:g} at {s['unit'] * 100:.0f}¢", "live")
                 self._save_state()
 
     def gate(self) -> dict:
@@ -1279,6 +1365,7 @@ class Desk:
         self._commands()
         gate = self.gate()
         self._auto(gate)
+        self._swing_live(now, gate)
         self._shadow()
         self._settle()
         if self.mode == "live":

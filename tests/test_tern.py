@@ -7206,5 +7206,100 @@ class SwingPaper(unittest.TestCase):
             self.assertEqual(self.mine(sh), [])
 
 
+
+class SwingLive(unittest.TestCase):
+    """A swing variant live: the same decisions as paper; a sale only ever closes what live holds."""
+    EV = "KXBTC15M-26NOV291015"
+    T = EV + "-15"
+
+    def desk(self, d, **kw):
+        import time
+        from tern import engine, variants as varmod
+        engine.LOST_REPLY_WAITS = (0.0, 0.0)
+        k = engine.Desk(d)
+        rule = varmod.retimed(varmod.full({**OLD_RULE, "style": "swing", "stake": 5.0, "target": 0.70, "stop": 0.15,
+                                           "signals": ["ema@15"], "agree": 1, **kw}), "15m")
+        k.shadow.own.add(rule, "sw")
+        self.now = now = time.time()
+        k.events["KXBTC15M"] = {"event": self.EV, "title": "", "close": now + 600, "fetched": now, "markets": [mkt(self.T, 0.33, 0.35)]}
+        k.ev_close[self.EV] = now + 600
+        k.meta[self.T] = {"event": self.EV, "strike": 100.0, "close": now + 600, "series": "KXBTC15M"}
+        self.sent = []
+        sent = self.sent
+        class Api:
+            def order(self, t, side, n, price, cid):
+                sent.append((t, side, n, round(price, 2)))
+                return {"order_id": "o1", "fill_count": str(n), "average_fill_price": str(price), "average_fee_paid": "0"}
+        k.mode, k.api, k.balance = "live", Api(), 500.0
+        k.cfg.live.enabled, k.cfg.live.variant, k.cfg.live.auto_needs_gate = True, "sw", False
+        k._direction = lambda rule, coin, now: 1
+        return k
+
+    def quote(self, k, bid, ask, at=60):
+        k.events["KXBTC15M"].update(markets=[mkt(self.T, bid, ask)], fetched=self.now + at)
+
+    def test_it_buys_on_its_signals_and_sells_what_it_holds_at_the_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._swing_live(self.now, k.gate())
+            self.assertEqual(self.sent, [(self.T, "bid", 14.0, 0.35)])
+            self.assertEqual(k.swing_live[self.T]["n"], 14.0)
+            k._swing_live(self.now + 1, k.gate())
+            self.assertEqual(len(self.sent), 1)                                # holding: no second buy
+            self.quote(k, 0.72, 0.74)
+            k._swing_live(self.now + 60, k.gate())
+            self.assertEqual(self.sent[1], (self.T, "ask", 14.0, 0.72))        # sells the YES it holds
+            self.assertNotIn(self.T, k.swing_live)
+            self.assertAlmostEqual(k.live.pos.get(self.T, {}).get("q", 0.0), 0.0)
+            self.quote(k, 0.33, 0.35, 70)
+            k._swing_live(self.now + 70, k.gate())
+            self.assertEqual(len(self.sent), 2)                                # one buy a market
+
+    def test_a_sale_is_never_more_than_live_holds(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._swing_live(self.now, k.gate())
+            k.live.pos[self.T]["q"] = 6.0                                      # Kalshi says fewer (reconcile)
+            self.quote(k, 0.72, 0.74)
+            k._swing_live(self.now + 60, k.gate())
+            self.assertEqual(self.sent[-1], (self.T, "ask", 6.0, 0.72))
+
+    def test_it_still_sells_after_live_moves_and_sends_nothing_once_live_is_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._swing_live(self.now, k.gate())
+            k.cfg.live.variant = "base"                                        # L moved live
+            self.quote(k, 0.72, 0.74)
+            k._swing_live(self.now + 60, k.gate())
+            self.assertEqual(len(self.sent), 2)
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._swing_live(self.now, k.gate())
+            k.cfg.live.enabled = False; k.mode = "paper"
+            self.quote(k, 0.72, 0.74)
+            k._swing_live(self.now + 60, k.gate())
+            self.assertEqual(len(self.sent), 1)                                # rides to the result
+
+    def test_down_buys_no_and_its_sale_buys_yes_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._direction = lambda rule, coin, now: -1
+            self.quote(k, 0.66, 0.68)
+            k._swing_live(self.now, k.gate())
+            self.assertEqual(self.sent, [(self.T, "ask", 14.0, 0.66)])         # NO at 34¢: 14 for $5
+            self.quote(k, 0.27, 0.29)                                          # NO now sells for 71¢
+            k._swing_live(self.now + 60, k.gate())
+            self.assertEqual(self.sent[1], (self.T, "bid", 14.0, 0.29))
+
+    def test_what_it_holds_survives_a_restart(self):
+        from tern import engine
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            k._swing_live(self.now, k.gate())
+            k._save_state()
+            again = engine.Desk(d)
+            self.assertEqual(again.swing_live[self.T]["v"], "sw")
+
+
 if __name__ == "__main__":
     unittest.main()
