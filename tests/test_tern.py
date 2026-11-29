@@ -6881,5 +6881,81 @@ class SwingRules(unittest.TestCase):
         self.assertIn("grow", swing); self.assertIn("paper_capital", swing)
 
 
+
+def candles_of(closes, minutes=15, end=None):
+    """(ts, open, high, low, close) candles, oldest first, each closed by `end` (default: the last closes just now)."""
+    import time
+    end = time.time() if end is None else end
+    start = end - len(closes) * minutes * 60
+    out, prev = [], closes[0]
+    for i, c in enumerate(closes):
+        out.append((start + i * minutes * 60, prev, max(prev, c) + 0.5, min(prev, c) - 0.5, c))
+        prev = c
+    return out
+
+
+class Signals(unittest.TestCase):
+    """The swing signals: indicators on Kraken candles, read up (+1), down (-1) or neither (0); None: too few candles."""
+
+    def test_a_sharp_fall_reads_as_each_indicator_says(self):
+        from tern import indicators as ind
+        closes = [300 - i for i in range(99)] + [150]                      # a long fall, then a plunge
+        cs = candles_of(closes)
+        got = {n: ind.read(f"{n}@15", cs) for n, *_ in ind.INDICATORS}
+        self.assertEqual(got, {"bb_bounce": 1, "bb_breakout": -1, "ichimoku": -1, "rsi_rev": 1, "rsi_trend": -1, "macd": -1, "ema": -1})
+
+    def test_a_long_rise_reads_up(self):
+        from tern import indicators as ind
+        cs = candles_of([100 * 1.01 ** i for i in range(120)])              # rising faster and faster
+        for n in ("ichimoku", "rsi_trend", "ema", "macd"):
+            self.assertEqual(ind.read(f"{n}@15", cs), 1, n)
+        self.assertEqual(ind.read("rsi_rev@15", cs), -1)                     # over 70
+
+    def test_too_few_candles_read_nothing(self):
+        from tern import indicators as ind
+        cs = candles_of([100 + i for i in range(20)])
+        self.assertIsNone(ind.read("ichimoku@15", cs))                       # needs 78
+        self.assertIsNone(ind.read("macd@15", cs))
+        self.assertIsNotNone(ind.read("bb_bounce@15", cs))
+        self.assertIsNone(ind.read("bb_bounce@15", cs[:10]))
+
+    def test_the_feed_reads_closed_candles_only_and_says_when_they_are_old(self):
+        from tern import candles
+        now = 1_800_000_000.0
+        rows = {}
+        def fetch(pair, minutes):
+            rows.setdefault((pair, minutes), 0)
+            rows[pair, minutes] += 1
+            start = now - now % (minutes * 60)                               # the candle forming now starts here
+            return [(start - k * minutes * 60, 1, 2, 0.5, 1.5) for k in range(30, -1, -1)]
+        with tempfile.TemporaryDirectory() as d:
+            f = candles.Feed(fetch=fetch, folder=d)
+            f.wants({("BTC", 15)})
+            f.poll(now)
+            got = f.get("BTC", 15)
+            self.assertEqual(len(got), 30)                                   # the forming one left out
+            self.assertTrue(all(c[0] + 900 <= now for c in got))
+            self.assertTrue(f.fresh("BTC", 15, now + 60))
+            self.assertFalse(f.fresh("BTC", 15, now + 2 * 900 + 1))
+            self.assertFalse(f.fresh("ETH", 15, now))
+            self.assertEqual({k[0] for k in rows}, {"XBTUSD"})               # nothing for a pair nobody wants
+            f.poll(now + 5)
+            self.assertEqual(rows["XBTUSD", 15], 1)                          # not again within the minute
+            f.poll(now + 61)
+            self.assertEqual(rows["XBTUSD", 15], 2)
+            self.assertIn(("XBTUSD", 1), rows)                               # its 1-minute candles, kept for study
+            kept = os.listdir(os.path.join(d, "candles"))
+            self.assertTrue(kept and kept[0].startswith("XBTUSD-"))
+
+    def test_readings_are_none_when_the_candles_are_not_fresh(self):
+        from tern import candles, indicators as ind
+        now = 1_800_000_000.0
+        f = candles.Feed(fetch=lambda pair, m: [(c[0], *c[1:]) for c in candles_of([100 + i for i in range(100)], m, now - now % (m * 60))],
+                         folder=None)
+        f.wants({("BTC", 15)}); f.poll(now)
+        self.assertEqual(ind.readings(f, "BTC", ["ema@15", "ema@60"], now), {"ema@15": 1, "ema@60": None})
+        self.assertEqual(ind.readings(f, "BTC", ["ema@15"], now + 3600), {"ema@15": None})
+
+
 if __name__ == "__main__":
     unittest.main()
