@@ -313,6 +313,7 @@ class Desk:
         self.day = st.get("day", {})                 # live daily-loss anchor {date, equity}
         self.meta = st.get("meta", {})               # ticker -> {event, strike, close, series}
         self.ev_close = st.get("ev_close", {})       # event -> close time, for pruning
+        self.starters = st.get("starters", 0)        # the starter variants were added (once, 2026-11-29)
         sw = st.get("swing_live", {})                # ticker -> what a swing variant holds there live
         self.swing_live = {t: v for t, v in sw.items() if isinstance(v, dict) and isinstance(v.get("v"), str)} \
             if isinstance(sw, dict) else {}
@@ -370,7 +371,7 @@ class Desk:
         st = {"live": self.live.to_dict(),
               "slots": {k: sorted(v) for k, v in self.slots.items()}, "hour_cost": self.hour_cost, "taken": self.taken,
               "day": self.day, "meta": {t: m for t, m in self.meta.items() if t in keep}, "ev_close": self.ev_close,
-              "swing_live": self.swing_live}
+              "swing_live": self.swing_live, "starters": self.starters}
         text = json.dumps(st, separators=(",", ":"))
         if text != self._saved:                      # identical text: spare the disk
             _atomic_write(os.path.join(self.runtime, "state.json"), text, sync=True)
@@ -390,7 +391,7 @@ class Desk:
         return (book(self.live),
                 sum(len(v) for v in self.slots.values()), len(self.slots), round(sum(self.hour_cost.values()), 6),
                 len(self.hour_cost), sum(sum(v.values()) for v in self.taken.values()), json.dumps(self.day, sort_keys=True), len(self.meta), len(self.ev_close),
-                json.dumps(self.swing_live, sort_keys=True))
+                json.dumps(self.swing_live, sort_keys=True), self.starters)
 
     def _load_log_tail(self, nbytes: int = 96_000) -> None:
         """Seed the in-memory log from the end of tern.log, newest lines first until the deque is
@@ -904,6 +905,39 @@ class Desk:
         return {"variant": var, "checks": checks, "passed": all(c["ok"] for c in checks)}
 
     # ------------------------------------------------------------ shadow variants and the recorder
+    STARTERS = [   # (name, from base, changes): the first start with swing variants adds these, once
+        ("bounce", {"style": "swing", "signals": ["bb_bounce@15", "rsi_rev@5"], "agree": 2, "min_price": 0.10, "max_price": 0.40,
+                    "stake": 5.0, "target": 0.70, "stop": 0.15, "sell_by": 1}),
+        ("cloud", {"style": "swing", "signals": ["ichimoku@30", "ema@15"], "agree": 2, "min_price": 0.10, "max_price": 0.45,
+                   "stake": 5.0, "target": 0.75, "stop": None, "sell_by": 2}),
+        ("trend", {"style": "swing", "signals": ["ichimoku@60", "macd@15", "ema@60"], "agree": 2, "min_price": 0.10,
+                   "max_price": 0.40, "stake": 5.0, "target": 0.70, "stop": 0.20, "flip": True, "sell_by": 1}),
+        ("base15", {}),
+    ]
+
+    def _starters(self) -> None:
+        """Once: three swing variants and a 15-minute base on BTC, as if made on the screen, so the new kinds have records
+        from the first day. A name already taken gets a number; one with the same settings as a variant there is skipped."""
+        if self.starters:
+            return
+        own, made = self.shadow.own, []
+        base = varmod.retimed(shadowmod.rule_of("base", self.cfg, own), "15m")
+        for name, changes in self.STARTERS:
+            rule = {**base, **changes}
+            if varmod.twin(rule, self.rules()):
+                continue
+            try:
+                key = own.add(rule, name, "base", self.names.shown())
+            except ValueError:
+                key = own.add(rule, "", "base", self.names.shown(), called=name)
+            self.slog.append("variant", "base", key, bump=False)
+            made.append(own.title(key))
+        self.starters = 1
+        self.shadow.changes += 1
+        self._save_state()
+        if made:
+            self.log(f"starter variants added: {', '.join(made)} (BTC, 15 minutes). e copies one into a new one, D deletes one")
+
     def _swing_rules(self) -> dict:
         """The swing variants that are on, and their rules."""
         own = self.shadow.own
@@ -1400,6 +1434,7 @@ class Desk:
         signal.signal(signal.SIGINT, stop)           # Ctrl-C on `tern run`
         self.spot.start()
         self.candles.start()
+        self._starters()
         self.log(f"engine started (pid {os.getpid()}), mode paper{' — live armed, authenticating' if self.cfg.live.enabled else ''}")
         try:
             while not self.stopping:

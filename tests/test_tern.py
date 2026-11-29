@@ -7197,6 +7197,36 @@ class SwingPaper(unittest.TestCase):
             self.assertEqual((r["side"], r["why"]), ("yes", {"ema@15": 1}))
             self.assertTrue([l for l in k.logs if "paper: swing sw bought BTC 15m UP" in l[2]])
 
+    def test_the_starter_variants_are_added_once(self):
+        from tern import engine
+        with tempfile.TemporaryDirectory() as d:
+            k = Rig().desk(d)
+            k._starters()
+            own = k.shadow.own
+            self.assertEqual([own.title(n) for n in own.active()], ["bounce", "cloud", "trend", "base15"])
+            b = own.rule("bounce")
+            self.assertEqual((b["style"], b["timeframe"], b["series"], b["signals"], b["agree"], b["max_price"], b["target"], b["stop"]),
+                             ("swing", "15m", ["KXBTC15M"], ["bb_bounce@15", "rsi_rev@5"], 2, 0.4, 0.7, 0.15))
+            t = own.rule("trend")
+            self.assertEqual((t["signals"], t["agree"], t["flip"], t["stop"]), (["ichimoku@60", "macd@15", "ema@60"], 2, True, 0.2))
+            q = own.rule("base15")
+            self.assertEqual((q["style"], q["timeframe"], q["minutes"], q["band_lo"]), ("fav", "15m", [10, 5, 3], 0.75))
+            self.assertTrue([l for l in k.logs if "starter variants" in l[2]])
+            k._variant_delete("cloud")                                         # a deleted starter stays deleted
+            k._save_state()
+            again = engine.Desk(d)
+            again._starters()
+            self.assertEqual(len(again.shadow.own.active()), len(own.active()))   # once only
+
+    def test_a_starter_name_already_taken_gets_a_number(self):
+        from tern import variants as varmod
+        with tempfile.TemporaryDirectory() as d:
+            k = Rig().desk(d)
+            k.shadow.own.add(varmod.full({**OLD_RULE, "band_lo": 0.81}), "bounce")
+            k._starters()
+            titles = [k.shadow.own.title(n) for n in k.shadow.own.active()]
+            self.assertEqual(titles, ["bounce", "bounce-2", "cloud", "trend", "base15"])
+
     def test_a_variant_turned_off_still_sells_what_it_holds(self):
         with tempfile.TemporaryDirectory() as d:
             sh = self.make(d)
