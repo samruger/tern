@@ -91,7 +91,10 @@
   summary::-webkit-details-marker { display: none; } .entry { border-bottom: 1px solid var(--line); }
   .entry > div, summary > div { overflow-wrap: anywhere; min-width: 0; } summary > div::after { content: " ▸"; color: var(--key); } details[open] summary > div::after { content: " ▾"; }
   time { color: var(--grey); font-size: 14px; line-height: 23px; }
-  .day { color: var(--head); font-weight: 700; padding: 18px 0 6px; border-bottom: 1px solid var(--line); }
+  .day { color: var(--head); font-weight: 700; padding: 18px 2px 6px; }
+  .card.gate { padding: 12px 14px 4px; } .card.gate .line { padding-top: 2px; }
+  .card.log { padding: 0 14px; margin-top: 0; } .card.log > :last-child { border-bottom: 0; }
+  .card.log .scroll { margin: 0 0 10px; }
   .scroll { overflow-x: auto; margin: 0 0 12px; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
   table { border-collapse: collapse; font-size: 14px; width: 100%; } th { color: var(--grey); font-weight: 400; } th, td { padding: 6px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--bg); color: var(--variant); padding-left: 0; font-weight: 700; }
@@ -194,7 +197,7 @@
     for (const k of ["text", "grey", "key", "head", "fill", "tab", "up", "dn", "warn", "no", "value", "variant"]) css(k, pal[t[k]]);
     css("tabtext", pal[t.tab_text]);
   }
-  const PAGE_MADE = "29 Nov, cards and tiles";      // which version of this page is open: the menu says it
+  const PAGE_MADE = "29 Nov, log and gate in cards";      // which version of this page is open: the menu says it
   const PAGE = { contract: "contract", variant: "variants", edit: "variants", report: "reports", home: "spot" };     // whose color a page has
   const pageColor = p => pal[theme.border[PAGE[p] || p]];
 
@@ -455,13 +458,13 @@
         el("h2", {}, "open", el("span", {}, x.positions.length)), openRows(x.positions)];
     },
     log(d, x) {
-      const out = [];
-      let day = null;
+      const days = [];                                      // a card a day, its heading over it
       for (const e of x.entries) {
-        if (e.day !== day) { day = e.day; out.push(el("div.day", { "data-k": "day" + day }, day)); }
+        if (!days.length || days[days.length - 1].day !== e.day) days.push({ day: e.day, items: [] });
         const line = [el("time", {}, e.at), el("div", { cls: e.lvl === "error" ? "dn" : e.lvl === "warn" ? "warn" : "" }, paint(e.text))];
-        out.push(e.rows.length ? el("details", { "data-k": e.k }, el("summary", {}, line), el("div.scroll", {}, table(e.head, e.rows.map(r => r.map(([t, k]) => [t, k === "signed" ? (t.startsWith("-") ? "dn" : "up") : k === "note" ? "note" : ""]))))) : el("div.entry", { "data-k": e.k }, line));
+        days[days.length - 1].items.push(e.rows.length ? el("details", { "data-k": e.k }, el("summary", {}, line), el("div.scroll", {}, table(e.head, e.rows.map(r => r.map(([t, k]) => [t, k === "signed" ? (t.startsWith("-") ? "dn" : "up") : k === "note" ? "note" : ""]))))) : el("div.entry", { "data-k": e.k }, line));
       }
+      const out = days.flatMap(g => [el("div.day", { "data-k": "day" + g.day }, g.day), el("div.card.log", { "data-k": "card" + g.day }, g.items)]);
       const names = { all: "everything", no_shadow: "no shadow", quiet: "live + warnings", trades: "trades" };
       return [title("log"), pick("log_filter", Object.keys(x.filters).map(k => [k, names[k] || x.filters[k]]), x.filter), out.length ? el("div", {}, out) : none("Nothing logged with this filter.")];
     },
@@ -511,7 +514,7 @@
   }
   function gateLines(g, brief) {
     if (g.passed && brief) return el("p.up", { style: { "margin-top": "10px" } }, "✓ passed the gate");
-    return el("div", { style: { "margin-top": brief ? "12px" : 0 } }, g.checks.map(c => el("div", {}, el("div.line", { style: { "justify-content": "space-between" } }, el("span", {}, el("b", { cls: c.ok ? "up" : "warn" }, c.ok ? "✓ " : "· "), c.name), el("span", { cls: c.ok ? "up" : "warn" }, c.text)), meter(c.frac, c.ok))));
+    return el("div.card.gate", { style: { "margin-top": brief ? "12px" : 0 } }, g.checks.map(c => el("div", {}, el("div.line", { style: { "justify-content": "space-between" } }, el("span", {}, el("b", { cls: c.ok ? "up" : "warn" }, c.ok ? "✓ " : "· "), c.name), el("span", { cls: c.ok ? "up" : "warn" }, c.text)), meter(c.frac, c.ok))));
   }
 
   // ------------------------------------------------------------ the app's controls: the paired app's, and no one else's
