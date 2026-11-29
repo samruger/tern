@@ -5,6 +5,7 @@
   tern status           a plain-text summary
   tern report           the variants side by side, built in and your own (paper records)
   tern report --periods the same, split by settings period
+  tern report --day     every variant today so far; --day 2026-11-28 for that day
   tern report --save    save a summary (status, variants) as runtime/report-*.txt; 8 on the screen shows it
   tern report-timer     write a systemd user timer that does that every Monday at 10:00
   tern live-check       test the Kalshi key: balance and positions, no orders
@@ -245,6 +246,17 @@ def _report(runtime: str, args: list[str]) -> int:
         out = reports.desk(runtime)
     elif args == ["--periods"]:
         out = reports.periods(runtime)
+    elif args[:1] == ["--day"] and len(args) <= 2:
+        import datetime as dt
+        import time
+        from .shadow import Shadow
+        try:
+            when = dt.date.fromisoformat(args[1]) if len(args) == 2 else dt.date.today()
+        except ValueError:
+            print("tern report --day [YYYY-MM-DD]")
+            return 2
+        sh = Shadow(runtime, reports._config(runtime).taker_fee)
+        out = reports.day(sh, when, time.time(), reports.titles(runtime, sh))
     elif args == ["--save"]:
         import contextlib
         import io
@@ -256,7 +268,7 @@ def _report(runtime: str, args: list[str]) -> int:
         print(f"saved {os.path.join(runtime, name)}")
         return 0
     else:
-        print("tern report [--periods | --save]")
+        print("tern report [--periods | --day [YYYY-MM-DD] | --save]")
         return 2
     print("\n".join(out))
     return 0

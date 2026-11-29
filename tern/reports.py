@@ -1,8 +1,9 @@
 """The reports: what `tern report` prints and the screen's reports box (8) shows.
 
-Live reports are worked out from the records each time: the variants side by side, and by settings period. Saved ones are the runtime folder's report-*.txt, shown as
-written; save() makes one (s on the screen, tern report --save, the weekly timer). Reading a report changes
-nothing: no record or setting is written.
+Live reports are worked out from the records each time: the variants side by side, by settings period, and today so
+far. Daily ones are report-day-<date>.txt, one for each day with settled entries, written by the engine once the day
+is over (daily()). Saved ones are the runtime folder's other report-*.txt, shown as written; save() makes one (s on the
+screen, tern report --save, the weekly timer). Reading a report changes nothing: no record or setting is written.
 """
 
 from __future__ import annotations
@@ -16,12 +17,14 @@ from dataclasses import dataclass
 
 from . import config as cfgmod
 from . import names as namesmod
-from .shadow import DESC, ORDER, RETIRED, Shadow, desc_of, run_of, table
+from .shadow import DESC, ORDER, RETIRED, Shadow, desc_of, hour_of, run_of, table
 from .variants import describe
 
 SAVED = re.compile(r"^report-([^/\0]+)\.txt$")       # a saved report's file name in the runtime folder
 SAVED_AT = re.compile(r"^\d{4}-(\d\d-\d\d)-(\d\d)(\d\d)-(.+)$")   # what save() puts in it: day, time, which report
 SAVED_MAX = 1_000_000                               # bytes of one that are shown
+DAY = re.compile(r"^report-day-(\d{4}-\d\d-\d\d)\.txt$")   # a day's report, written by the engine
+DAY_WAIT = 6 * 3600                                 # a day's report waits for its open entries to settle, this long at most
 
 
 def _config(runtime: str) -> cfgmod.Config:
@@ -107,6 +110,80 @@ def _own_lines(sh, rows: list[dict]) -> list[str]:
         (" · deleted" if v["deleted"] else "") for k, v in own] if own else []
 
 
+def titles(runtime: str, sh) -> dict[str, str]:
+    """Record key -> the name the screens show, where they differ (r renames a variant; its record keeps the key)."""
+    shown = {**namesmod.Names(runtime).variants, **{k: sh.own.title(k) for k in sh.own.all}}
+    return {k: v for k, v in shown.items() if v != k}
+
+
+def day(sh, date: dt.date, now: float | None = None, names: dict | None = None) -> list[str]:
+    """Every variant on one day: the hours that closed between that day's local midnights, best first, with each one's
+    record as the day ended. Today's is so far, with what is still open. names: titles()."""
+    start = dt.datetime.combine(date, dt.time()).timestamp()
+    end = dt.datetime.combine(date + dt.timedelta(days=1), dt.time()).timestamp()
+    runs = set(sh.runs())
+    rows = []
+    for name, events in sh.agg.items():
+        on = [(e, a) for e, a in events.items() if start <= sh.closes.get(e, 0.0) < end]
+        if not on:
+            continue
+        pnl, n, entries, wins = (sum(a[i] for _, a in on) for i in range(4))
+        record = sum(a[0] for e, a in events.items() if sh.closes.get(e, 0.0) < end)
+        shown = "{} to {}".format(*run_of(name)) if name in runs else name
+        shown += f" ({(names or {})[name]})" if name in (names or {}) else ""
+        rows.append({"name": shown, "key": name, "hours": len({hour_of(e) for e, _ in on}), "entries": entries,
+                     "wins": wins, "pnl": pnl, "contracts": n, "record": record})
+    rows.sort(key=lambda r: -r["pnl"])
+    today = now is not None and start <= now < end
+    head = f"{date:%A %Y-%m-%d}" + (f", so far at {dt.datetime.fromtimestamp(now):%H:%M}" if today else "") + \
+        ": the hours that closed that day, best first"
+    if not rows:
+        return [head, "", "no entries settled" + (" yet" if today else "")]
+    w = max([8, 3] + [len(r["name"]) for r in rows])
+    def line(name: str, r: dict) -> str:
+        pc = f"{r['pnl'] / r['contracts'] * 100:+.2f}" if r["contracts"] else "-"
+        win = f"{r['wins'] / r['entries']:.0%}" if r["entries"] else "-"
+        return f"{name:<{w}} {r['hours']:>5} {r['entries']:>7} {r['wins']:>4} {r['pnl']:>+9.2f} {pc:>10} {win:>5}"
+    out = [head, "", f"{'variant':<{w}} {'hours':>5} {'entries':>7} {'won':>4} {'P&L':>9} {'¢/contract':>10} {'win':>5} {'record':>10}"]
+    out += [line(r["name"], r) + f" {r['record']:>+10.2f}" for r in rows]
+    tot = {k: sum(r[k] for r in rows) for k in ("entries", "wins", "pnl", "contracts")}
+    tot["hours"] = len({hour_of(e) for r in rows for e in sh.agg[r["key"]] if start <= sh.closes.get(e, 0.0) < end})
+    out += ["", line("all", tot)]
+    up = sum(r["pnl"] > 0 for r in rows)
+    out += ["", f"{len(rows)} variant{'s' * (len(rows) != 1)} settled entries; {up} made money, {len(rows) - up} did not.",
+            f"best {rows[0]['name']} {rows[0]['pnl']:+.2f} · worst {rows[-1]['name']} {rows[-1]['pnl']:+.2f}"]
+    if today:
+        held = sum(1 for r in sh.rows if r.get("close", 0.0) < end)
+        out += [f"{held} entr{'y' if held == 1 else 'ies'} still open this day."] if held else []
+    gone = [r["name"] for r in rows if r["key"] in RETIRED or r["key"] in sh.own.deleted()]
+    if gone:
+        out += [f"deleted or retired, kept for the record: {', '.join(gone)}"]
+    out += ["", "won: entries that made money. record: the variant's P&L from its first entry to the end of this day."]
+    return out
+
+
+def daily(runtime: str, sh, now: float) -> list[str]:
+    """Write the report of every finished day with settled entries that has none yet: once its open entries have
+    settled, or DAY_WAIT after it ended. Returns the files written."""
+    today = dt.date.fromtimestamp(now)
+    have = {m[1] for m in map(DAY.match, os.listdir(runtime)) if m}
+    days = {dt.date.fromtimestamp(c) for c in sh.closes.values() if c} - {today}
+    out = []
+    for d in sorted(x for x in days if x < today and f"{x}" not in have):
+        end = dt.datetime.combine(d + dt.timedelta(days=1), dt.time()).timestamp()
+        if now < end + DAY_WAIT and any(r.get("close", 0.0) < end for r in sh.rows):
+            continue                                  # an hour of that day still settling
+        name = f"report-day-{d}.txt"
+        try:
+            with open(os.path.join(runtime, name), "x", encoding="utf-8") as fh:
+                fh.write("\n".join([f"{dt.datetime.fromtimestamp(now):%Y-%m-%d %H:%M} · the engine, after the day ended", "",
+                                    *day(sh, d, names=titles(runtime, sh))]) + "\n")
+        except FileExistsError:
+            continue
+        out.append(name)
+    return out
+
+
 def shadow_names(sh) -> list[str]:
     return list(ORDER) + list(RETIRED) + list(sh.own.all)
 
@@ -115,25 +192,28 @@ def shadow_names(sh) -> list[str]:
 
 @dataclass
 class Entry:
-    id: str                 # desk, periods or saved:<file>
+    id: str                 # desk, periods, today or saved:<file>
     label: str              # what the list calls it
-    saved: bool = False
+    saved: bool = False     # a file
+    daily: bool = False     # a day's, written by the engine
 
 
 def index(runtime: str) -> list[Entry]:
-    """Every report there is: the live ones, then the saved ones, newest first."""
-    out = [Entry("desk", "variants"), Entry("periods", "by period")]
+    """Every report there is: the live ones, then the days', then the saved ones, newest first."""
+    out = [Entry("desk", "variants"), Entry("periods", "by period"), Entry("today", "today so far")]
     try:
         names = os.listdir(runtime)
     except OSError:
         names = []
+    days = sorted((m[1], n) for n in names if (m := DAY.match(n)))
+    out += [Entry(f"saved:{n}", f"{dt.date.fromisoformat(d):%a %m-%d}", True, True) for d, n in reversed(days)]
     return out + [Entry(f"saved:{n}", SAVED_AT.sub(r"\1 \2:\3 \4", stem), True)
-                  for stem, n in sorted(((SAVED.match(n)[1], n) for n in names if SAVED.match(n)), reverse=True)]
+                  for stem, n in sorted(((SAVED.match(n)[1], n) for n in names if SAVED.match(n) and not DAY.match(n)), reverse=True)]
 
 
 def command(rid: str) -> str:
     """What prints a live report."""
-    return "tern report" + (" --periods" if rid == "periods" else "")
+    return "tern report" + {"periods": " --periods", "today": " --day"}.get(rid, "")
 
 
 def save(runtime: str, rid: str, now: float | None = None) -> str:
@@ -173,6 +253,10 @@ def lines(runtime: str, rid: str) -> list[str]:
         return desk(runtime)
     if rid == "periods":
         return periods(runtime)
+    if rid == "today":
+        now = time.time()
+        sh = Shadow(runtime, _config(runtime).taker_fee)
+        return day(sh, dt.date.fromtimestamp(now), now, titles(runtime, sh))
     if kind == "saved" and SAVED.match(arg):
         with open(os.path.join(runtime, arg), encoding="utf-8", errors="replace") as fh:
             text = fh.read(SAVED_MAX)

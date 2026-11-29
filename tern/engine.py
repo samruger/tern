@@ -22,6 +22,7 @@ from .kalshi import Kalshi, KalshiError, quote
 from .record import Recorder
 from . import merge as mergemod
 from . import names as namesmod
+from . import reports as reportsmod
 from . import shadow as shadowmod
 from . import variants as varmod
 from . import webctl
@@ -1261,7 +1262,21 @@ class Desk:
             self.live.mark_curve(self.live.equity(self._mids()), now)
         if now - self.last["save"] >= 5:
             self.last["save"] = now; self._save_state()
+        if now - self.last["daily"] >= 60:
+            self.last["daily"] = now; self._daily(now)
         self._status(gate)
+
+    def _daily(self, now: float) -> None:
+        """Each finished day's report of every variant, for the reports box (reports.daily)."""
+        try:
+            done = reportsmod.daily(self.runtime, self.shadow, now)
+        except OSError as ex:
+            self.last["daily"] = now + 3600            # once an hour, not every minute
+            self.log(f"daily report: {ex}", "warn"); return
+        if done:
+            days = [reportsmod.DAY.match(n)[1] for n in done]
+            self.log(f"daily report{'s' * (len(days) > 1)} written: " + (days[0] if len(days) == 1 else f"{len(days)} days, {days[0]} to {days[-1]}")
+                     + " · 8 shows them")
 
     def run(self, once: bool = False) -> None:
         lock = open(os.path.join(self.runtime, "engine.lock"), "a")

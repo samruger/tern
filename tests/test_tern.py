@@ -5202,9 +5202,90 @@ class Reports(Rig, unittest.TestCase):
             for n in ("report-2026-11-09.txt", "report-2026-11-23.txt", "notes.txt", "report-x.json"):
                 self.save(d, n, "x\n")
             ix = reports.index(d)
-            self.assertEqual([r.id for r in ix], ["desk", "periods",
+            self.assertEqual([r.id for r in ix], ["desk", "periods", "today",
                                                   "saved:report-2026-11-23.txt", "saved:report-2026-11-09.txt"])
             self.assertEqual([r.label for r in ix if r.saved], ["2026-11-23", "2026-11-09"])
+
+    def settled(self, d, rows):
+        """shadow-settled.jsonl from (variant, local y m d h, pnl, contracts) rows, an event each hour."""
+        import json, time
+        with open(os.path.join(d, "shadow-settled.jsonl"), "a") as fh:
+            for v, (y, m, dd, h), pnl, n in rows:
+                close = time.mktime((y, m, dd, h, 0, 0, 0, 0, -1))
+                ev = f"KXBTCD-{y % 100}{m:02}{dd:02}{h:02}"
+                fh.write(json.dumps({"v": v, "ts": close - 900, "event": ev, "close": close, "ticker": ev + "-T1", "side": "yes",
+                                     "n": n, "cost": 0.8, "fee": 0.05, "slot": 15, "pnl": pnl, "sv": 1}) + "\n")
+
+    def test_a_day_report_has_every_variant_that_settled_that_day_best_first(self):
+        import datetime as dt
+        from tern import dash, reports
+        from tern.shadow import Shadow
+        with tempfile.TemporaryDirectory() as d:
+            self.settled(d, [("base", (2026, 11, 27, 23), 4.0, 5), ("base", (2026, 11, 28, 0), 1.0, 5),     # 00:00 is the 28th
+                             ("base", (2026, 11, 28, 9), -0.5, 5), ("cap1", (2026, 11, 28, 9), 2.25, 5),
+                             ("cap1", (2026, 11, 28, 10), 0.75, 5), ("late", (2026, 11, 29, 1), 9.0, 5)])
+            sh = Shadow(d)
+            out = reports.day(sh, dt.date(2026, 11, 28), names={"cap1": "one a strike"})
+            self.assertTrue(out[0].startswith("Saturday 2026-11-28"))
+            rows = [l.split() for l in out if l.startswith(("base", "cap1", "late", "all"))]
+            self.assertEqual(rows, [["cap1", "(one", "a", "strike)", "2", "2", "2", "+3.00", "+30.00", "100%", "+3.00"],
+                                    ["base", "2", "2", "1", "+0.50", "+5.00", "50%", "+4.50"],      # record: the 27th's too
+                                    ["all", "3", "4", "3", "+3.50", "+17.50", "75%"]])   # 00, 09 and 10
+            self.assertIn("best cap1 (one a strike) +3.00 · worst base +0.50", out)
+            self.assertTrue(any(dash.REPORT_HEAD.match(l) for l in out))
+            self.assertTrue(dash.REPORT_ROW.match(next(l for l in out if l.startswith("base"))))
+            self.assertIn("no entries settled", reports.day(sh, dt.date(2026, 11, 26)))
+
+    def test_the_engine_writes_each_finished_day_once(self):
+        import time
+        from tern import reports
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            self.settled(d, [("base", (2026, 11, 27, 9), 4.0, 5), ("base", (2026, 11, 28, 9), 1.0, 5),
+                             ("base", (2026, 11, 29, 9), 2.0, 5)])
+            k._shadow()
+            from tern.shadow import Shadow
+            k.shadow = Shadow(d)
+            k.shadow.rows.append({"v": "base", "close": time.mktime((2026, 11, 28, 23, 0, 0, 0, 0, -1)), "ticker": "X", "ts": 0})
+            now = time.mktime((2026, 11, 29, 0, 30, 0, 0, 0, -1))
+            k._daily(now)
+            self.assertEqual(sorted(n for n in os.listdir(d) if n.startswith("report-day")), ["report-day-2026-11-27.txt"])
+            k.shadow.rows.clear()                                              # the 28th's last hour settled
+            k._daily(now + 60); k._daily(now + 120)
+            days = sorted(n for n in os.listdir(d) if n.startswith("report-day"))
+            self.assertEqual(days, ["report-day-2026-11-27.txt", "report-day-2026-11-28.txt"])   # not today's
+            logs = [l[2] for l in k.logs if "daily report" in l[2]]
+            self.assertEqual(logs, ["daily report written: 2026-11-27 · 8 shows them", "daily report written: 2026-11-28 · 8 shows them"])
+            ix = reports.index(d)
+            self.assertEqual([(r.label, r.daily) for r in ix if r.saved], [("Sat 11-28", True), ("Fri 11-27", True)])
+            got = reports.lines(d, ix[3].id)
+            self.assertIn("Saturday 2026-11-28: the hours that closed that day, best first", got)
+            with open(os.path.join(d, days[0]), "w") as fh:
+                fh.write("kept\n")
+            k._daily(now + 3600 * 30)                                          # never written over
+            self.assertEqual(reports.lines(d, "saved:" + days[0]), ["kept"])
+            self.assertIn("report-day-2026-11-29.txt", os.listdir(d))
+
+    def test_the_reports_box_and_the_command_line_have_the_days(self):
+        import contextlib, io
+        from unittest import mock
+        from tern import __main__ as cli, config as cfgmod
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cfgmod, "RUNTIME", d):
+            k, scr = self.setup(d)
+            self.settled(d, [("base", (2026, 11, 28, 9), 1.25, 5)])
+            self.save(d, "report-day-2026-11-28.txt", "a day\n")
+            self.press("8")
+            self.until("Sat 11-28")
+            text = self.text()
+            self.assertLess(text.index("today so far"), text.index("DAILY"))
+            self.assertLess(text.index("DAILY"), text.index("Sat 11-28"))
+            self.assertLess(text.index("Sat 11-28"), text.index("SAVED"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(["report", "--day", "2026-11-28"]), 0)
+            self.assertRegex(out.getvalue(), r"base +1 +1 +1 +\+1\.25")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["report", "--day", "28th"]), 2)
 
     def test_the_screen_and_the_command_line_give_the_same_report(self):
         import contextlib, io
@@ -5275,7 +5356,7 @@ class Reports(Rig, unittest.TestCase):
             c = self.curses
             self.press("8", c.KEY_DOWN)
             self.until("settings 1")
-            self.press(c.KEY_DOWN)                                             # the last report
+            self.press(c.KEY_DOWN, c.KEY_DOWN)                                 # past today's, the last report
             self.until("line 000")
             self.press(c.KEY_NPAGE)
             self.assertNotIn("line 000", self.text())
@@ -5287,7 +5368,7 @@ class Reports(Rig, unittest.TestCase):
             self.assertNotIn("line 199", self.text())
             self.press(c.KEY_HOME)
             self.assertIn("line 000", self.text())
-            self.press(c.KEY_NPAGE, c.KEY_UP)
+            self.press(c.KEY_NPAGE, c.KEY_UP, c.KEY_UP)
             self.until("settings 1")                                           # a new pick starts at its top
             self.assertEqual(scr.rep_off, 0)
 
@@ -5305,20 +5386,20 @@ class Reports(Rig, unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             k, scr = self.setup(d)
             self.save(d, "report-2026-11-23.txt", "".join(f"line {i:03}\n" for i in range(200)))
-            self.press("8", self.curses.KEY_DOWN, self.curses.KEY_DOWN)
+            self.press("8", self.curses.KEY_DOWN, self.curses.KEY_DOWN, self.curses.KEY_DOWN)
             self.until("line 000")
             y, x, h, w = scr.rects["report"]
             scr.wheel(y + 3, x + 3, 1); self.sync()
             self.assertNotIn("line 000", self.text())
             y, x, h, w = scr.rects["reports"]
             scr.wheel(y + 3, x + 3, -1); self.sync()
-            self.until("settings 1")
+            self.until("today so far  tern report --day")
 
     def test_a_report_that_is_gone_falls_back_to_the_first(self):
         with tempfile.TemporaryDirectory() as d:
             k, scr = self.setup(d)
             self.save(d, "report-2026-11-23.txt", "old one\n")
-            self.press("8", self.curses.KEY_DOWN, self.curses.KEY_DOWN)
+            self.press("8", self.curses.KEY_DOWN, self.curses.KEY_DOWN, self.curses.KEY_DOWN)
             self.until("old one")
             os.remove(os.path.join(d, "report-2026-11-23.txt"))
             scr.rep_at = 0
@@ -5373,7 +5454,7 @@ class Reports(Rig, unittest.TestCase):
                              ["11-30 09:06 variants", "11-30 09:05 by-period-2", "11-30 09:05 by-period",
                               "2026-11-30", "2026-11-23"])
             self.assertFalse([n for n in os.listdir(d) if n.endswith(".tmp")])
-            self.assertEqual(reports.index(d)[2].id, "saved:" + three)
+            self.assertEqual(reports.index(d)[3].id, "saved:" + three)
 
     def test_s_saves_the_report_shown(self):
         with tempfile.TemporaryDirectory() as d:
@@ -5386,7 +5467,7 @@ class Reports(Rig, unittest.TestCase):
             [name] = saved()
             self.assertTrue(name.endswith("-by-period.txt"), name)
             self.until(f"{name[12:17]} {name[18:20]}:{name[20:22]} by-period")     # listed, whole
-            self.press(self.curses.KEY_DOWN)
+            self.press(self.curses.KEY_DOWN, self.curses.KEY_DOWN)          # past today's
             self.until("· tern report --periods")
             self.press("s")
             self.assertIn("already saved", self.text())
@@ -5489,7 +5570,7 @@ class Reports(Rig, unittest.TestCase):
             k, scr = self.setup(d)
             self.assertIn("⁸reports", self.text())
             text = "\n".join(l if isinstance(l, str) else "".join(t for t, _ in l) for _, ls in scr.help_sections(200) for l in ls)
-            self.assertIn("every record: worked out now, or saved", text)
+            self.assertIn("every record: worked out now, a report for each day, or saved", text)
 
 
 class WebLogin(unittest.TestCase):

@@ -360,7 +360,7 @@ def gate(scr, arg) -> dict:
 
 
 def report_list(scr, arg) -> dict:
-    return {"rows": [{"id": e.id, "label": e.label, "saved": e.saved} for e in scr.rep_entries()]}
+    return {"rows": [{"id": e.id, "label": e.label, "saved": e.saved, "daily": e.daily} for e in scr.rep_entries()]}
 
 
 def one_report(scr, arg) -> dict:

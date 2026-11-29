@@ -439,9 +439,11 @@
           el("div.meter", { style: { margin: "6px 0 0" }, cls: v.n >= 0 ? "ok" : "" }, el("i", { style: { width: (Math.abs(v.n) / most * 100).toFixed(1) + "%", background: v.n >= 0 ? "var(--up)" : "var(--dn)" } }))), el("b.num", { cls: v.role }, v.pnl))))];
     },
     reports(d, x) {
-      const list = s => x.rows.filter(r => r.saved === s).map(r => go("report/" + encodeURIComponent(r.id), el("span.grow.trim", {}, r.label), el("span.quiet", {}, "›")));
-      const saved = list(true);
-      return [title("reports"), el("h2", { style: { "margin-top": 0 } }, "live", el("span", {}, "worked out now")), rows(...list(false)), el("h2", {}, "saved"), saved.length ? rows(...saved) : none("None yet.")];
+      const list = (s, d) => x.rows.filter(r => r.saved === s && !!r.daily === d).map(r => go("report/" + encodeURIComponent(r.id), el("span.grow.trim", {}, r.label), el("span.quiet", {}, "›")));
+      const daily = list(true, true), saved = list(true, false);
+      return [title("reports"), el("h2", { style: { "margin-top": 0 } }, "live", el("span", {}, "worked out now")), rows(...list(false, false)),
+              el("h2", {}, "daily", el("span", {}, "every variant, a day each")), daily.length ? rows(...daily) : none("None yet: one is written after each day ends."),
+              el("h2", {}, "saved"), saved.length ? rows(...saved) : none("None yet.")];
     },
     report(d, x) {
       return [back("reports", "reports"), title(x.label), el("p.quiet.small", {}, x.from), controls() && controls().report(x), x.ready ? x.blocks.map(b => b.head ? el("div.scroll", {}, table(b.head, b.rows.map(r => r.map((t, i) => [t, i && /^[+-]\d/.test(t) ? (t[0] === "-" ? "dn" : "up") : ""])))) : el("p.small", {}, paint(b.text))) : none("Working it out…")];

@@ -410,7 +410,7 @@ HELP_BOXES = [
     ("⁶", "log", "what the engine did, newest at the bottom; scroll back with ↑↓. On its right: the coins, the selected variant's "
                   "slots, warnings, and every variant's day, which the mouse wheel scrolls"),
     ("⁷", "gate", "what the selected variant still needs to go live, caps, and every variant side by side"),
-    ("⁸", "reports", "every record: worked out now, or saved"),
+    ("⁸", "reports", "every record: worked out now, a report for each day, or saved"),
     ("⁹", "settings", "gate, alerts, the web screen and the app (pairing phones), what the log shows"),
     ("⁰", "themes", f"{len(themes.NAMES)} color themes: the one highlighted is in use"),
     ("", "help", "(h) this"),
@@ -480,6 +480,7 @@ HELP_CLI = [
     ("tern", "this screen (starts the engine in paper if it is down)"),
     ("tern report", "every variant's record, deleted and retired ones too (8 shows it here)"),
     ("tern report --periods", "the same by settings period"),
+    ("tern report --day", "every variant today so far (--day 2026-11-28: that day)"),
     ("tern report --save", "save a summary: status, variants (report-timer: weekly)"),
     ("tern status", "a plain-text summary"),
     ("tern live-check", "test the Kalshi key: balance and positions, no orders"),
@@ -2378,9 +2379,9 @@ class Screen:
         self.box(y, x, h, w, "reports", P.border("reports"), PANEL_KEYS["reports"](self))
         self.rects = {"reports": (y, x, h, lw + 1), "report": (y, x + lw + 1, h, w - lw - 1)}
         self.split(y, x, h, "reports", lw)
-        rows: list = []                                   # a heading, "" or an entry: LIVE, then SAVED
-        for saved, title in ((False, "LIVE"), (True, "SAVED")):
-            these = [r for r in entries if r.saved == saved]
+        rows: list = []                                   # a heading, "" or an entry: LIVE, DAILY, then SAVED
+        for (saved, daily), title in (((False, False), "LIVE"), ((True, True), "DAILY"), ((True, False), "SAVED")):
+            these = [r for r in entries if (r.saved, r.daily) == (saved, daily)]
             rows += ([""] if rows else []) + [title] + (these or ["  none yet"])
         room = h - 2
         at = next(i for i, r in enumerate(rows) if not isinstance(r, str) and r.id == self.rep_sel)

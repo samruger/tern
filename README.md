@@ -9,7 +9,7 @@ It paper trades from the start and sends no real order until you arm live.
 
 - **Paper and live.** Every variant trades on paper all the time. Live is off until you arm it with one of them, and has its own caps, gate and daily loss limit.
 - **Variants.** Ten built-in versions of the rule run side by side on paper, each with its own record. Make your own from the screen: any of their settings, saved as a new variant.
-- **Reports.** Every variant's record on one screen, live or saved, with a weekly one if you want it.
+- **Reports.** Every variant's record on one screen, live or saved, a report of every variant for each day, and a weekly one if you want it.
 - **Runs unattended.** The engine is separate from the screen and can run as a systemd service.
 - **Web screen.** The same screen in a browser, view only, with pages of their own for phones.
 - **56 color themes.**
@@ -34,6 +34,7 @@ engine keeps running.
 | `python3 -m tern status` | a plain-text summary |
 | `python3 -m tern report` | the variants side by side, built in and your own |
 | `python3 -m tern report --periods` | the same, by settings period |
+| `python3 -m tern report --day [YYYY-MM-DD]` | every variant on one day: today so far, or the day given |
 | `python3 -m tern report --save` | saves a summary (status, variants) as `runtime/report-*.txt` |
 | `python3 -m tern report-timer` | writes a systemd user timer that saves one every Monday at 10:00 |
 | `python3 -m tern live-check` | tests your Kalshi key: balance and positions, no orders |
@@ -79,7 +80,7 @@ line is always at the bottom.
 | ⁵ variants | each variant's record and gate progress, ● on the one selected, L on the one live trades, + on the ones you made, and the highlighted one's P&L by hour |
 | ⁶ log | what the engine did. A slot is one entry, with what each variant bought, and so is an hour settling, with what each won. On its right: the coins, the selected variant's slots, warnings, and every variant's day, which the mouse wheel scrolls |
 | ⁷ gate | what the selected variant still needs to go live, the live caps, and every variant side by side |
-| ⁸ reports | every record: worked out now, or saved |
+| ⁸ reports | every record: worked out now, a report for each day, or saved |
 | ⁹ settings | the settings, and what the one picked does |
 | ⁰ themes | the color themes |
 | help | how it works, the boxes and the keys, by section |
@@ -307,11 +308,16 @@ console's fonts have no braille for the charts.
 
 ### Reports
 
-The reports box (`8`) has the list on the left, in two parts:
+The reports box (`8`) has the list on the left, in three parts:
 
-- **LIVE:** what `tern report` prints, worked out from the records as they stand: the variants side by side, and by
-  settings period. A report is worked out again when its records change; its first line says when it was.
-- **SAVED:** the files named `report-*.txt` in `runtime/`, newest first, shown as written. `s` saves the live report
+- **LIVE:** what `tern report` prints, worked out from the records as they stand: the variants side by side, by
+  settings period, and today so far. A report is worked out again when its records change; its first line says when it was.
+- **DAILY:** one report for each day, newest first: every variant that settled entries that day, best first, with its
+  hours, entries, entries won, P&L, ¢ a contract, win rate and its record as the day ended, then the day's totals. A day
+  is the hours that closed between local midnights. The engine writes `runtime/report-day-<date>.txt` once a day is over
+  and its last hour has settled, and writes any earlier day that has none, back to the first record. It never writes
+  one over.
+- **SAVED:** the other files named `report-*.txt` in `runtime/`, newest first, shown as written. `s` saves the live report
   on screen, `python3 -m tern report --save` a summary, and the weekly timer does that by itself:
 
 ```
@@ -530,6 +536,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | **A report for each day:** the engine writes one for every variant after each day ends, and for every earlier day there are records of; the reports box lists them under DAILY, and today so far is under LIVE. `tern report --day` prints one. On the phone too. |
 | 2026-11-29 | **Every list scrolls:** the log box's list of every variant's day scrolls with the mouse wheel instead of ending in "and N more", and each box's scroll arrows, "N newer ▼" too, sit at the right of their list. |
 | 2026-11-28 | **No cap on variants:** make as many of your own as you like; the old limit of 24 is gone. |
 | 2026-11-28 | **Grows with its purse:** a new variant setting (off by default). On, a variant's paper sizes and limits follow its purse, bigger after wins and smaller after losses. Existing variants are unchanged. |
