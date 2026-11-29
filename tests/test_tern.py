@@ -4922,17 +4922,25 @@ class Phone(Rig, unittest.TestCase):
       });
     """
 
-    def test_home_and_variants_sum_up_every_variants_day(self):
+    def test_home_and_variants_show_live_money_the_day_and_the_leader(self):
         with tempfile.TemporaryDirectory() as d:
             k, scr = self.setup(d)
             scr.read = lambda: None
             scr.st["variants"] = [dict(v, today=[t, 2, 1], pnl=p) for v, t, p in zip(scr.st["variants"][:4], (12.5, -3.25, 0.0, 40.0), (100.0, -20.0, 5.0, 1.5))]
+            scr.st["mode"], scr.st["live"] = "paper", {"equity": 0.08, "start": 0.08, "cash": 0.08}
             home = self.page(scr, "home")
-            self.assertEqual(home["fleet"]["today"], "+$49.25")
-            self.assertEqual((home["fleet"]["up"], home["fleet"]["n"], home["fleet"]["since"]), (2, 4, "+$86.50"))
-            self.assertEqual([b["name"] for b in home["fleet"]["bars"]], [scr.vn(n) for n in ("band80", "base", "cap1", "band90")])
-            self.assertEqual([b["v"] for b in home["fleet"]["bars"]], [40.0, 12.5, 0.0, -3.25])
-            self.assertEqual(self.page(scr, "variants")["fleet"]["today"], "+$49.25")
+            f = home["fleet"]
+            self.assertNotIn("today", f)                  # no sum of paper records: they share their bets
+            self.assertNotIn("since", f)
+            self.assertEqual(f["live"], {"label": "live · off", "value": "$0.08", "role": ""})
+            self.assertEqual((f["up"], f["n"]), (2, 4))
+            self.assertEqual(f["lead"], {"name": scr.vn("base"), "id": "base", "value": "+$100.00", "role": "up"})
+            self.assertEqual([b["name"] for b in f["bars"]], [scr.vn(n) for n in ("band80", "base", "cap1", "band90")])
+            self.assertEqual([b["v"] for b in f["bars"]], [40.0, 12.5, 0.0, -3.25])
+            scr.st["mode"], scr.st["live"] = "live", {"equity": 61.5, "start": 50.0, "cash": 40.0}
+            self.assertEqual(self.page(scr, "variants")["fleet"]["live"], {"label": "live P&L", "value": "+$11.50", "role": "up"})
+            scr.st["live"] = {"equity": 47.0, "start": 50.0}
+            self.assertEqual(self.page(scr, "home")["fleet"]["live"]["role"], "dn")
 
     def test_the_app_shows_and_edits_a_description(self):
         import shutil

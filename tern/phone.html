@@ -153,7 +153,8 @@
   /* every variant's day at a glance */
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
   .tile { background: var(--card); border-radius: 14px; padding: 10px 12px; min-width: 0; }
-  .tile i { display: block; font-style: normal; font-size: 13px; color: var(--grey); }
+  a.tile { color: inherit; text-decoration: none; }
+  .tile i { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-size: 13px; color: var(--grey); }
   .tile b { display: block; font-size: 19px; font-weight: 800; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card { background: var(--card); border-radius: 16px; padding: 12px 14px; margin-top: 10px; }
   .bars { display: grid; gap: 7px; margin-top: 8px; }
@@ -197,7 +198,7 @@
     for (const k of ["text", "grey", "key", "head", "fill", "tab", "up", "dn", "warn", "no", "value", "variant"]) css(k, pal[t[k]]);
     css("tabtext", pal[t.tab_text]);
   }
-  const PAGE_MADE = "29 Nov, log and gate in cards";      // which version of this page is open: the menu says it
+  const PAGE_MADE = "29 Nov, live and best tiles";      // which version of this page is open: the menu says it
   const PAGE = { contract: "contract", variant: "variants", edit: "variants", report: "reports", home: "spot" };     // whose color a page has
   const pageColor = p => pal[theme.border[PAGE[p] || p]];
 
@@ -327,13 +328,15 @@
   const go = (to, ...k) => el("a.row", { href: "#/" + to }, ...k);
   const pick = (what, list, on, cls) => el("div.pick", { cls }, list.map(([v, ...label]) => el("button", { cls: v === on ? "on" : "", "data-set": what, "data-v": v, "aria-pressed": String(v === on) }, label)));
   const coinPick = d => pick("series", d.coins.map(c => [c.series, c.coin, el("span", { cls: c.chg === null ? "quiet" : role(c.chg) }, c.chg === null ? "-" : (c.chg >= 0 ? "+" : "−") + Math.abs(c.chg * 100).toFixed(2) + "%")]), d.series, "coins");
-  // today over every variant: tiles, and the best and worst of the day as bars from $0 (green up, red down)
+  // the live book's money, how many variants are up today, the best record so far; and the best and worst of the day as bars from $0 (green up, red down)
   function fleet(f, bars) {
     if (!f || !f.n) return null;
     const most = Math.max(1e-9, ...f.bars.map(b => Math.abs(b.v))), neg = f.bars.some(b => b.v < 0), z = neg ? 22 : 0;
-    const tiles = el("div.tiles", {}, el("div.tile", {}, el("i", {}, `today · ${f.n}`), el("b", { cls: f.today.startsWith("-") ? "dn" : "up" }, f.today)),
-      el("div.tile", {}, el("i", {}, "up today"), el("b", {}, `${f.up}`, el("span.quiet", { style: { "font-size": "15px", "font-weight": 600 } }, ` of ${f.n}`))),
-      el("div.tile", {}, el("i", {}, "since start"), el("b", { cls: f.since.startsWith("-") ? "dn" : "up" }, f.since)));
+    const small = { "font-size": "15px", "font-weight": 600 };
+    const tiles = el("div.tiles", {}, el("div.tile", {}, el("i", {}, f.live.label), el("b", { cls: f.live.role || "val" }, f.live.value)),
+      el("div.tile", {}, el("i", {}, "up today"), el("b", {}, `${f.up}`, el("span.quiet", { style: small }, ` of ${f.n}`))),
+      f.lead && el("a.tile", { href: "#/variant/" + encodeURIComponent(f.lead.id), "data-k": "lead" }, el("i.trim", {}, "best · ", f.lead.name),
+        el("b", { cls: f.lead.role }, f.lead.value)));
     if (!bars) return tiles;
     return [tiles, el("div.card", {}, el("div.line", { style: { "justify-content": "space-between" } }, el("b", {}, "today by variant"), el("a.small", { href: "#/variants" }, "all ›")),
       el("div.bars", {}, f.bars.map(b => {

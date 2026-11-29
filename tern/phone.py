@@ -201,14 +201,24 @@ def menu(scr) -> dict:
 # ---------------------------------------------------------------- pages
 
 def fleet(scr) -> dict:
-    """Every variant's day at a glance: today's P&L over all of them, how many are up, the record since each began, and
-    today's best six and worst two as bars."""
+    """Every variant's day at a glance: the live book's real money, how many variants are up today, the one with the best
+    record since it began, and today's best six and worst two as bars. Paper records are never added together: the
+    variants buy the same strikes, so a sum counts one bet many times."""
     vs = scr.st.get("variants") or []
     day = [((v.get("today") or [0])[0] or 0.0, v) for v in vs]
     order = sorted(day, key=lambda d: -d[0])
     pick = order if len(order) <= 8 else order[:6] + order[-2:]
-    return {"today": dash.money(sum(t for t, _ in day), True), "up": sum(t > 0 for t, _ in day), "n": len(vs),
-            "since": dash.money(sum(v.get("pnl") or 0.0 for v in vs), True),
+    b = scr.st.get("live") or {}
+    eq, start = b.get("equity"), b.get("start")
+    eq = scr.st.get("balance") if eq is None else eq
+    if scr.st.get("mode") == "live" and eq is not None and start:
+        live = {"label": "live P&L", "value": dash.money(eq - start, True), "role": "up" if eq >= start else "dn"}
+    else:
+        live = {"label": "live · off", "value": dash.money(eq) if eq is not None else "-", "role": ""}
+    best = max(vs, key=lambda v: v.get("pnl") or 0.0, default=None)
+    lead = best and {"name": scr.vn(best["name"]), "id": best["name"], "value": dash.money(best.get("pnl") or 0.0, True),
+                     "role": "up" if (best.get("pnl") or 0) >= 0 else "dn"}
+    return {"live": live, "up": sum(t > 0 for t, _ in day), "n": len(vs), "lead": lead,
             "bars": [{"name": scr.vn(v["name"]), "id": v["name"], "v": round(t, 2), "label": dash.money(t, True)} for t, v in pick]}
 
 
