@@ -737,8 +737,9 @@ class Desk:
     def _auto(self, gate: dict | None = None) -> None:
         """Live's entries. Paper is the variants' own records (_shadow)."""
         gate = gate or self.gate()
-        if self._live_rule_on(gate):
-            self._auto_book(self.live, self.cfg.strategy, self.live_target()["variant"], time.time(), self.shadow.own)
+        var = self.live_target()["variant"]
+        if self._live_rule_on(gate) and shadowmod.style_of(var, self.shadow.own) == "fav":   # (_swing_live trades swing ones)
+            self._auto_book(self.live, self.cfg.strategy, var, time.time(), self.shadow.own)
 
     def _auto_book(self, book, S, var: str, now: float, own=None) -> None:
         lo, hi, cap, mins, spread, coins, mvol = shadowmod.params(var, S, own)
@@ -828,7 +829,10 @@ class Desk:
             delta, px = (-n, v) if h["side"] == "yes" else (n, 1 - v)   # sell YES at its bid; for NO buy YES back at its ask
             try:
                 rec = self._exec(book, t, delta, px, size, "swing")
-            except Unconfirmed as ex:
+            except Unconfirmed as ex:                # counted as sold: never sent again (Kalshi's positions settle it)
+                h["n"] -= n
+                if h["n"] < 1:
+                    del self.swing_live[t]
                 self.log(f"live swing sale on {t}: {ex}", "error"); continue
             except KalshiError as ex:
                 self.log(f"live swing sale on {t} rejected: {ex}", "warn"); continue

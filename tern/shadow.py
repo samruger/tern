@@ -697,14 +697,16 @@ class Shadow:
         done = list(self.recent.get(name, ()))
         for r in done + [r for r in self.rows if r["v"] == name]:
             q = r["n"] if r["side"] == "yes" else -r["n"]
-            trades.append({"kind": "fill", "ticker": r["ticker"], "delta": q, "ts": r["ts"], "fee": r["fee"],
-                           "price": r["cost"] if q > 0 else 1 - r["cost"], "realized": -r["fee"]})
+            fee_in = r["fee"] - (r.get("fee_out") or 0.0)    # a sold swing row's fee is both; its sale has the second
+            trades.append({"kind": "fill", "ticker": r["ticker"], "delta": q, "ts": r["ts"], "fee": fee_in,
+                           "price": r["cost"] if q > 0 else 1 - r["cost"], "realized": -fee_in})
         for r in done:
             q = r["n"] if r["side"] == "yes" else -r["n"]
             void = r.get("exit") == "void"
-            won = r["pnl"] + r["fee"] > 0
-            trades.append({"kind": "settle", "ticker": r["ticker"], "delta": -q, "ts": r.get("close") or r["ts"],
-                           "realized": r["pnl"] + r["fee"],  # the fee shows on the fill, as in the book
+            fee_in = r["fee"] - (r.get("fee_out") or 0.0)
+            won = r["pnl"] + fee_in > 0
+            trades.append({"kind": "settle", "ticker": r["ticker"], "delta": -q, "ts": r.get("out_ts") or r.get("close") or r["ts"],
+                           "realized": r["pnl"] + fee_in,  # the entry fee shows on the fill, as in the book
                            "result": "void" if void else "sold" if r.get("exit") in SOLD else ("yes" if won == (q > 0) else "no")})
         trades.sort(key=lambda t: (t["ts"], t["kind"] == "settle"))
         curve = [round(start + c, 2) for c in rec.get("curve") or []]

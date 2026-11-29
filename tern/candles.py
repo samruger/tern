@@ -79,7 +79,24 @@ class Feed:
             if minutes == 1 and self.folder:
                 self._keep(pair, closed)
 
+    def _kept(self, pair: str, days: list) -> float:
+        """The last candle already in the files of these days (after a restart)."""
+        last = 0.0
+        for day in days:
+            try:
+                with gzip.open(os.path.join(self.folder, f"{pair}-{day}.csv.gz"), "rt") as fh:
+                    for line in fh:
+                        try:
+                            last = max(last, float(line.split(",", 1)[0]))
+                        except ValueError:
+                            continue
+            except (OSError, EOFError):
+                continue
+        return last
+
     def _keep(self, pair: str, rows: list) -> None:
+        if pair not in self.saved:
+            self.saved[pair] = self._kept(pair, sorted({time.strftime("%Y%m%d", time.gmtime(r[0])) for r in rows}))
         last = self.saved.get(pair, 0)
         new = [r for r in rows if r[0] > last]
         if not new:

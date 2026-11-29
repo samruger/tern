@@ -130,9 +130,17 @@ def read(sig_id: str, candles: list) -> int | None:
 def readings(feed, coin: str, ids, now: float) -> dict:
     """Each signal's reading for a coin now; None for one whose candles are not fresh."""
     out = {}
+    memo = feed.__dict__.setdefault("memo", {})      # worked out once a candle: (coin, signal) -> (its last candle, reading)
     for sid in ids:
         s = SIGNALS.get(sid)
-        out[sid] = read(sid, feed.get(coin, s.minutes)) if s and feed.fresh(coin, s.minutes, now) else None
+        if not s or not feed.fresh(coin, s.minutes, now):
+            out[sid] = None
+            continue
+        got = feed.get(coin, s.minutes)
+        last = got[-1][0] if got else None
+        if memo.get((coin, sid), (None,))[0] != last:
+            memo[coin, sid] = (last, read(sid, got))
+        out[sid] = memo[coin, sid][1]
     return out
 
 

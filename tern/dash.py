@@ -2037,7 +2037,8 @@ class Screen:
                         (f"  {v:4.1f} bp" if v is not None else "", P(P.grey))])
         S, ev = self.strat() or {}, (st.get("events") or {}).get(self.ev_series()) or {}
         left = (ev.get("close") or 0) - now
-        if S.get("minutes") and left > 0:
+        swing = ((self.vrow(self.variant) or {}).get("rule") or {}).get("style") == "swing"
+        if S.get("minutes") and left > 0 and not swing:
             line, nxt = [], max([m for m in S["minutes"] if m * 60 < left], default=None)
             for m in sorted(S["minutes"], reverse=True):
                 done = m * 60 >= left
@@ -3056,6 +3057,7 @@ class Screen:
         self.s.erase()
         self.hits = []
         if getattr(self, "view_series", None) != self.ev_series():   # the selected variant's timeframe changed what shows
+            self.view_series = self.ev_series()
             self.write_view()
         self.P.new_frame(self.tab)
         H, W = self.s.getmaxyx()

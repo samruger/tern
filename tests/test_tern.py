@@ -7549,5 +7549,107 @@ class SwingScreen(Rig, unittest.TestCase):
                 self.assertIn("".join(r)[-1], "│╮╯", "edit")
 
 
+
+class SwingReviewFixes(unittest.TestCase):
+    """What the review of swing variants and 15-minute markets found."""
+
+    def test_a_live_swing_variant_buys_no_favorites(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingLive(); k = t.desk(d)
+            k.events["KXBTC15M"]["markets"] = [mkt(t.T, 0.80, 0.81)]          # a favorite the base rule would buy
+            k.events["KXBTC15M"]["close"] = t.now + 10 * 60 - 1                # at a 10-minute slot (base's too)
+            k._direction = lambda rule, coin, now: 0
+            k._auto(k.gate())
+            self.assertEqual(t.sent, [])
+
+    def test_a_lost_reply_on_a_live_sale_is_never_sold_twice(self):
+        from tern import engine
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingLive(); k = t.desk(d)
+            k._swing_live(t.now, k.gate())
+            def lost(*a, **kw):
+                t.sent.append("sale")
+                raise engine.Unconfirmed("no reply")
+            k._exec = lost
+            t.quote(k, 0.72, 0.74)
+            k._swing_live(t.now + 60, k.gate())
+            k._swing_live(t.now + 61, k.gate())
+            self.assertEqual(t.sent.count("sale"), 1)
+
+    def test_a_sold_row_in_the_book_is_dated_when_it_was_sold(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingPaper(); sh = t.make(d)
+            t.step(sh, 0.33, 0.35, 9_000.0)
+            t.step(sh, 0.72, 0.74, 9_300.0)
+            v = sh.view("sw", sh.summary(["sw"])[0], {}, {}, 1000.0)
+            [sold] = [x for x in v["trades"] if x["kind"] == "settle"]
+            self.assertEqual(sold["ts"], 9_300.0)
+
+    def test_a_sold_rows_fill_shows_its_entry_fee_and_the_sale_the_rest(self):
+        from tern.book import taker_fee
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingPaper(); sh = t.make(d)
+            t.step(sh, 0.33, 0.35, 9_000.0)
+            t.step(sh, 0.72, 0.74, 9_300.0)
+            rec = sh.summary(["sw"])[0]
+            v = sh.view("sw", rec, {}, {}, 1000.0)
+            [fill] = [x for x in v["trades"] if x["kind"] == "fill"]
+            [sold] = [x for x in v["trades"] if x["kind"] == "settle"]
+            self.assertAlmostEqual(fill["fee"], taker_fee(14, 0.35))
+            self.assertAlmostEqual(sold["realized"] - fill["fee"], rec["pnl"])   # together they are its P&L
+
+    def test_readings_are_worked_out_once_a_candle(self):
+        from unittest import mock
+        from tern import candles, indicators as ind
+        now = 1_800_000_000.0
+        at = [now]
+        f = candles.Feed(fetch=lambda pair, m: candles_of([100 + i for i in range(100)], m, at[0] - at[0] % (m * 60)), folder=None)
+        f.wants({("BTC", 15)}); f.poll(now)
+        with mock.patch.object(ind, "read", wraps=ind.read) as read:
+            for k in range(5):
+                ind.readings(f, "BTC", ["ema@15"], now + k)
+            self.assertEqual(read.call_count, 1)
+            at[0] = now + 900; f.poll(now + 900)                               # a new candle closed
+            ind.readings(f, "BTC", ["ema@15"], now + 901)
+            self.assertEqual(read.call_count, 2)
+
+    def test_kept_candles_are_not_written_twice_after_a_restart(self):
+        import gzip
+        from tern import candles
+        now = 1_800_000_000.0
+        rows = lambda pair, m: [(now - now % 60 - k * 60, 1, 2, 0.5, 1.5) for k in range(10, -1, -1)]
+        with tempfile.TemporaryDirectory() as d:
+            for _ in range(2):                                                 # the engine, then the engine restarted
+                f = candles.Feed(fetch=rows, folder=d)
+                f.wants({("BTC", 15)}); f.poll(now)
+            [name] = os.listdir(os.path.join(d, "candles"))
+            lines = gzip.open(os.path.join(d, "candles", name), "rt").read().splitlines()
+            self.assertEqual(len(lines), 1 + 10)                               # the header and ten closed minutes
+
+    def test_the_log_box_shows_no_slots_for_a_swing_variant(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingScreen("test_nothing_runs_past_a_box"); k, scr = t.setup(d)
+            t.add(k)
+            import time
+            ev = "KXBTC15M-26NOV291015"
+            k.events["KXBTC15M"] = {"event": ev, "title": "", "close": time.time() + 600, "fetched": time.time(), "markets": [mkt(ev + "-15", 0.4, 0.42)]}
+            scr.variant = "sw"; t.sync()
+            self.assertFalse([l for l in scr.log_summary(50)[0] if l and "SLOTS" in "".join(x for x, _ in l)])
+            scr.variant = "base"; t.sync()
+            k.events["KXBTCD"]["close"] = time.time() + 1800; t.sync()
+            self.assertTrue([l for l in scr.log_summary(50)[0] if l and "SLOTS" in "".join(x for x, _ in l)])
+
+    def test_the_web_screen_tells_the_hub_only_when_its_series_changes(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            t = SwingScreen("test_nothing_runs_past_a_box"); k, scr = t.setup(d)
+            with mock.patch.object(type(scr), "write_view", lambda self: None) as w:
+                calls = []
+                type(scr).write_view = lambda self: calls.append(1)
+                scr.view_series = None
+                scr.draw(); scr.draw(); scr.draw()
+                self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
