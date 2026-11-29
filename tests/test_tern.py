@@ -6771,6 +6771,44 @@ class Timeframes(Rig, unittest.TestCase):
         self.assertEqual(hour_of("KXBTC15M-26NOV302345"), "26DEC0100")         # the next day, month
         self.assertEqual(hour_of("KXBTC15M-26DEC312330"), "27JAN0100")         # and year
 
+    def quarter(self, k, now, close):
+        from tern import shadow, variants as varmod
+        rule = varmod.retimed(shadow.rule_of("base", k.cfg, k.shadow.own), "15m")
+        k.shadow.own.add(rule, "base15")
+        ev = "KXBTC15M-26NOV291015"
+        k.events["KXBTC15M"] = {"event": ev, "title": "", "close": close, "fetched": now,
+                                "markets": [mkt(ev + "-15", 0.80, 0.81)]}
+        k.ev_close[ev] = close
+        k.meta[ev + "-15"] = {"event": ev, "strike": 100.0, "close": close, "series": "KXBTC15M"}
+        return ev
+
+    def test_a_15m_favorites_variant_buys_the_quarters_market_at_its_slots(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            now = time.time()
+            ev = self.quarter(k, now, now + 5 * 60 - 1)                       # its 5-minute slot is due
+            k._shadow()
+            mine = [r for r in k.shadow.rows if r["v"] == "base15"]
+            self.assertEqual([(r["event"], r["slot"], r["side"]) for r in mine], [(ev, 5, "yes")])
+            self.assertFalse([r for r in k.shadow.rows if r["v"] != "base15" and r["event"] == ev])   # hourly ones don't
+
+    def test_live_trades_a_15m_favorites_variant_on_its_market(self):
+        import time
+        got = []
+        class Api:
+            def order(self, t, side, n, price, cid):
+                got.append(t)
+                return {"order_id": "o1", "fill_count": str(n), "average_fill_price": str(price), "average_fee_paid": "0"}
+        with tempfile.TemporaryDirectory() as d:
+            k = self.desk(d)
+            now = time.time()
+            ev = self.quarter(k, now, now + 5 * 60 - 1)
+            k.mode, k.api, k.balance = "live", Api(), 500.0
+            k.cfg.live.variant, k.cfg.live.auto_needs_gate = "base15", False
+            k._auto_book(k.live, k.cfg.strategy, "base15", now, k.shadow.own)
+            self.assertEqual(got, [ev + "-15"])
+
     def test_the_engine_fetches_the_15m_series_a_variant_trades(self):
         from unittest import mock
         from tern import shadow
