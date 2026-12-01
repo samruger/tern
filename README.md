@@ -124,9 +124,15 @@ their paper as it was: only live keeps to their limits ($100, $25 and $30, from 
 - **`s` there saves the draft as a new variant**, under a name you type, with an empty record. The one it came from
   stays as it is, with its record. `esc` throws the draft away.
 - **`f` makes one a favorite** (♥ after its name), or no longer one. Favorites stay at the top of the list, and of the
-  gate's, in their usual order. It changes only how they are listed. There is one list, in `favorites.json`: the
+  gate's, in the order the list is in. It changes only how they are listed. There is one list, in `favorites.json`: the
   terminal, the browser screen and the phone all show it, and the app's variant page has a `♡ favorite` button that
   changes it (a browser only looks). A renamed one stays a favorite.
+- **`o` orders the list**: as listed (built in, then yours oldest first), P&L, hours, entries, ¢ a contract, win rate,
+  t, or name. Each goes best first (most P&L, highest win rate); **`O` turns it around**, so as listed becomes newest
+  first. A click on a column's heading sorts by that column, and a second click turns it around; a click on `variant`
+  goes back to as listed, then by name. `▼` or `▲` marks the column in use. Favorites stay on top, each group in
+  the order picked, and a variant with no number yet (no win rate, no t) goes at the end of its group. The screen
+  keeps the order in `dash.json`; a browser keeps its own.
 - **`space` turns one off or on**, built in or your own. Off, it takes no new entries, open ones settle, and the hours
   don't count.
 - **`D` deletes one of yours** (it asks `y`). If it bought anything its record stays on file and open entries settle.
@@ -337,6 +343,7 @@ Requests are signed (Ed25519 or RSA-PSS) in pure Python, checked against openssl
 | variants | `enter` | select the highlighted one |
 | variants | `e` | edit the highlighted one; `s` saves a new variant, `esc` discards |
 | variants | `f` | favorite: keep the highlighted one at the top of the list |
+| variants | `o` / `O` | order the list: as listed, P&L, hours, entries, ¢/ct, win, t, name / turn it around (or click a heading) |
 | variants | `space` | turn the highlighted one on / off (asks `y`) |
 | variants | `D` `r` | delete / rename it |
 | variants | `R` | start it over: an empty record, the old one kept as an earlier run (asks `y`) |
@@ -604,6 +611,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-12-01 | The variants box sorts: `o` cycles as listed, P&L, hours, entries, ¢ a contract, win rate, t and name, `O` turns it around (as listed becomes newest first), and a click on a column's heading sorts by it. Favorites stay on top. |
 | 2026-11-29 | **Tiles that mean something:** the app's top tiles show the live book's real money (its P&L while live, its balance when off), how many variants are up today, and the variant with the best record so far (tap it to open it). They no longer add every variant's paper record together, since the variants buy the same strikes and a sum counted one bet many times. |
 | 2026-11-29 | **A more polished app:** the phone pages use the phone's own type instead of the terminal font, with sections as cards and figures as tiles. Home adds today over every variant (total, how many are up, since start) and today's best and worst variants as bars from $0; the variants list keeps its compact rows and gets the same tiles on top; a variant's page opens on its description. |
 | 2026-11-29 | **Descriptions:** every variant has a few plain sentences on what it does, shown in the variants box and on the app's variant pages and list. `n` (or the app's describe button) edits one; it changes no setting or record. All current variants were described. |

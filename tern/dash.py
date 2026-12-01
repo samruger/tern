@@ -496,6 +496,9 @@ HELP_KEYS = [
                 ("", "and its record stay as they are; one with"),
                 ("", "another variant's settings can't be saved"),
                 ("f", "favorite: it stays at the top"),
+                ("o O", "order the list: as listed, P&L, hours,"),
+                ("", "entries, ¢/ct, win, t, name; O turns it"),
+                ("", "around; or click a column's heading"),
                 ("space", "turn it on / off (asks y)"),
                 ("D", "delete it, if it is one you made"),
                 ("r", "rename it: its record takes the new name"),
@@ -549,6 +552,45 @@ def big(digits: str) -> list[str]:
 # spot chart spans: c cycles them in this order (the engine sends ~15 min of seconds and 24h of minutes)
 CHARTS = {"5m": 300, "15m": 900, "1h": 3600, "24h": 86400}
 
+# o: the orders the variants box can list them in (favorites stay first, each part in that order). Each: its name, what
+# it reads off a row (None: the engine's order, or by name), and what it is called going down and turned around (O)
+SORTS = {
+    "listed": (None, "as listed: built in, then oldest first", "as listed, newest first"),
+    "pnl": (lambda v: v.get("pnl"), "P&L, most first", "P&L, least first"),
+    "hours": (lambda v: v.get("hours"), "hours, most first", "hours, fewest first"),
+    "entries": (lambda v: v.get("entries"), "entries, most first", "entries, fewest first"),
+    "cents": (lambda v: v.get("per_contract"), "¢ a contract, most first", "¢ a contract, least first"),
+    "win": (lambda v: v.get("win"), "win rate, highest first", "win rate, lowest first"),
+    "t": (lambda v: v.get("t"), "t, highest first", "t, lowest first"),
+    "name": (None, "name, A to Z", "name, Z to A"),
+}
+SORT_COLUMN = {"hours": "hours", "entries": "entries", "P&L": "pnl", "¢/ct": "cents", "win": "win", "t": "t"}
+
+
+def sort_pref(text) -> tuple[str, bool]:
+    """(order, turned around) from dash.json's "sort" ("pnl", or "pnl-up" turned around); as listed if it is not one."""
+    if isinstance(text, str):
+        key, _, up = text.partition("-")
+        if key in SORTS and up in ("", "up"):
+            return key, up == "up"
+    return "listed", False
+
+
+def ordered(vs: list, favs: list, sort: str, up: bool, label=lambda n: n) -> list:
+    """The variants as the box lists them: favorites first, then the rest, each part in the order picked. A row without
+    the number (no record yet) goes at the end of its part either way; equal ones keep the engine's order."""
+    get = SORTS.get(sort, SORTS["listed"])[0]
+
+    def part(rows: list) -> list:
+        if sort == "name":
+            return sorted(rows, key=lambda v: label(v["name"]).lower(), reverse=up)
+        if get is None:
+            return rows[::-1] if up else rows
+        have = [v for v in rows if get(v) is not None]
+        return sorted(have, key=get, reverse=not up) + [v for v in rows if get(v) is None]
+    fav = set(favs)
+    return part([v for v in vs if v["name"] in fav]) + part([v for v in vs if v["name"] not in fav])
+
 # the boxes, each filling the screen; the others are tabs on its top border. A box's key shows it, tab steps through
 BOXES = ["spot", "contract", "ladder", "book", "variants", "log", "gate", "reports", "settings", "themes", "help"]
 BOX_KEYS = "1234567890h"
@@ -599,7 +641,7 @@ PANEL_KEYS = {
     "ladder": lambda s: [("C", "oin"), ("↑↓", " strike")],
     "book": lambda s: [("V", "iew"), ("L", "ive"), "↑↓"],
     "edit": lambda s: [("↑↓", " pick"), ("←→", " step"), ("enter", " type"), ("s", "ave as new"), ("esc", " discard")],
-    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("space", " on/off"), ("r", "ename"), ("n", "ote"), ("R", "eset"), ("D", "elete"), ("L", "ive"), "↑↓"],
+    "variants": lambda s: [("⏎", " select"), ("e", "dit"), ("f", "avorite"), ("o", "rder"), ("space", " on/off"), ("r", "ename"), ("n", "ote"), ("R", "eset"), ("D", "elete"), ("L", "ive"), "↑↓"],
     "log": lambda s: [("t", "heme ", s.P.name), ("P", "ause" if s.alive else " start"), ("q", "uit"), "↑↓"],
     "gate": lambda s: [("L", "ive"), "↑↓"],
     "reports": lambda s: ([] if s.rep_sel.startswith("saved:") else [("s", "ave")]) + [("↑↓", " pick"), ("PgUp PgDn", " scroll")],
@@ -611,7 +653,7 @@ PANEL_KEYS = {
 
 # the keys that are some boxes' alone, and work only there (settings' own, and a variant's editor's, come first in key());
 # the rest, the log's t P q among them, work on every box
-KEYS_ON = {**dict.fromkeys("\n\r reDfRn", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
+KEYS_ON = {**dict.fromkeys("\n\r reDfRnoO", ("variants",)), "C": ("spot", "contract", "ladder"), "c": ("spot",), "V": ("book",),
            "L": ("book", "variants", "gate"), "s": ("reports",)}
 
 
@@ -668,6 +710,7 @@ def selected_overlay(st: dict, name: str | None) -> dict:
 
 class Screen:
     app_rows_on = True                         # the web screen has no APP rows: pairing is the desk's
+    sort, sort_up = "listed", False            # o / O, or a click on a column's heading: the variants box's order
     def __init__(self, stdscr, runtime: str):
         self.s = stdscr
         self.runtime = runtime
@@ -738,6 +781,7 @@ class Screen:
                 self.log_filter = d["log_filter"]
             if d.get("tab") in BOXES:
                 self.tab = d["tab"]
+            self.sort, self.sort_up = sort_pref(d.get("sort"))
             self.P.set_theme(d.get("theme"))
         except (OSError, json.JSONDecodeError, AttributeError, TypeError):
             pass
@@ -811,9 +855,8 @@ class Screen:
                 self.say(f"{was} is gone: {self.vn(self.variant)} is selected")
             self.save_prefs()
         self.st = selected_overlay(raw, self.variant)
-        if self.favs and self.st.get("variants"):     # favorites first, each part in the engine's order
-            fav = set(self.favs)
-            self.st = {**self.st, "variants": sorted(self.st["variants"], key=lambda v: v["name"] not in fav)}
+        if self.st.get("variants"):                  # favorites first, each part in the order picked (o)
+            self.st = {**self.st, "variants": ordered(self.st["variants"], self.favs, self.sort, self.sort_up, self.vn)}
         if self.var_new:
             vn = self.var_new                        # a draft was saved: highlight the new variant, close its box
             new = next((v["name"] for v in self.st.get("variants") or [] if v.get("by") == vn["cid"]), None)
@@ -838,7 +881,8 @@ class Screen:
         try:
             with open(self.prefs_path + ".tmp", "w") as fh:
                 json.dump({"series": self.series, "chart": self.chart, "theme": self.P.name,
-                           "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab}, fh)
+                           "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab,
+                           "sort": self.sort_text()}, fh)
             os.replace(self.prefs_path + ".tmp", self.prefs_path)
         except OSError:
             pass
@@ -1412,12 +1456,21 @@ class Screen:
         cols = [("hours", 5), ("entries", 7), ("P&L", 9), ("¢/ct", 6), ("win", 4), ("t", 6)]
         gap = 1 + max(0, min(4, (w - 7 - nw - 37 - 7 - 26) // 7))   # between the columns: what the width allows
         at, cx = {}, x + 5 + nw
-        for name, cw in cols:
+        mark = P(self.P.c("key"), bold=True)
+        arrow = "▲" if self.sort_up else "▼"
+        for name, cw in cols:                               # a click on a heading sorts by it; ▼▲ marks the one in use
             at[name] = cx + gap
             cx += gap + cw
             self.put(y + 1, at[name], f"{name:>{cw}}", head)
+            self.hit(y + 1, at[name] - 1, at[name] + cw, "sort", SORT_COLUMN[name])
+            if self.sort == SORT_COLUMN[name]:
+                self.put(y + 1, at[name] + cw - len(name) - 1, arrow, mark)
         at["gate"] = cx + gap
         self.put(y + 1, x + 5, "variant", head); self.put(y + 1, at["gate"], "gate", head)
+        self.hit(y + 1, x + 5, x + 5 + nw, "sort", "variant")
+        if self.sort == "name" or self.sort_up and self.sort == "listed":   # in place of "variant": by name, or newest first
+            self.put(y + 1, x + 5, f"{({'name': 'name', 'name-up': 'name', 'listed-up': 'newest'}[self.sort_text()]):<7}", head)
+            self.put(y + 1, x + 5 + (4 if self.sort == "name" else 6), arrow, mark)
         # The graph's size is the box's alone, whatever the list holds. The list scrolls over it, under its fixed header:
         # the rows that fit, moved so the highlighted one shows.
         gh = h * 3 // 10
@@ -1555,6 +1608,30 @@ class Screen:
             self.store_favs(self.favs + [cur["name"]])
             self.say(f"♥ {name} is a favorite: it stays at the top of the list")
         self.apply_selected()
+
+    def sort_text(self) -> str:
+        return self.sort + ("-up" if self.sort_up else "")
+
+    def sort_by(self, sort: str, up: bool = False) -> None:
+        """The variants box lists them in this order (favorites still first). The cursor stays on the one it was on."""
+        self.sort, self.sort_up = (sort, up) if sort in SORTS else ("listed", False)
+        self.apply_selected(); self.save_prefs()
+        self.say(f"variants: {SORTS[self.sort][2 if self.sort_up else 1]}" + (" (favorites first)" if self.favs else ""))
+
+    def sort_key(self, ch: int) -> None:
+        """o: the next order, each going down first; O: the same order turned around."""
+        if ch == ord("O"):
+            self.sort_by(self.sort, not self.sort_up)
+        else:
+            order = list(SORTS)
+            self.sort_by(order[(order.index(self.sort) + 1) % len(order)])
+
+    def sort_click(self, sort: str) -> None:
+        """A click on a column's heading sorts by it; again turns it around. On "variant": as listed, by name, and back."""
+        if sort == "variant":
+            self.sort_by("name" if self.sort == "listed" else "listed")
+        else:
+            self.sort_by(sort, not self.sort_up if sort == self.sort else False)
 
     def reset_ask(self) -> None:
         """R: the highlighted variant starts over with an empty record; the one so far is kept as an earlier run."""
@@ -3159,6 +3236,8 @@ class Screen:
             if arg == self.var_sel:
                 return self.press("Enter") is not False
             self.var_sel = arg
+        elif what == "sort":
+            self.sort_click(arg)
         elif what == "ladder":
             self.sel = arg; self.write_view()
         elif what == "report":
@@ -3330,6 +3409,8 @@ class Screen:
             self.describe_ask()
         elif ch == ord("f"):
             self.favorite()
+        elif ch in (ord("o"), ord("O")):
+            self.sort_key(ch)
         elif ch == ord("R"):
             self.reset_ask()
         elif 0 < ch < 128 and chr(ch) in BOX_KEYS:

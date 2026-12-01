@@ -42,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "web.html")
 
 # keys that only change what this viewer sees: they reach the screen; everything else stops here
-VIEW_KEYS = set("1234567890hjktTcCVe") | {"Enter", "Escape", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
+VIEW_KEYS = set("1234567890hjktTcCVeoO") | {"Enter", "Escape", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
                                        "Tab", "BackTab"}
 CONTROL_KEYS = {"q": "quit", "Q": "quit", "P": "engine pause/start", "s": "saving a report", "L": "live",
                 "r": "renaming", " ": "turning a variant on or off",
@@ -147,6 +147,8 @@ def clean_prefs(d) -> dict:
         out["log_filter"] = d["log_filter"]
     if d.get("tab") in dash.BOXES:
         out["tab"] = d["tab"]
+    if isinstance(d.get("sort"), str) and len(d["sort"]) <= 16:
+        out["sort"] = d["sort"]                 # (one that is not an order lists them as listed)
     return out
 
 
@@ -181,10 +183,12 @@ class WebScreen(dash.Screen):
             self.tab = d["tab"]
         if "log_filter" in d:
             self.log_filter, self.log_anchor = d["log_filter"], None
+        if "sort" in d:
+            self.sort, self.sort_up = dash.sort_pref(d["sort"])
 
     def current_prefs(self) -> dict:
         return {"series": self.series, "chart": self.chart, "theme": self.P.name,
-                "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab}
+                "variant": self.variant, "log_filter": self.log_filter, "tab": self.tab, "sort": self.sort_text()}
 
     def save_prefs(self) -> None:                # kept by the browser (localStorage), not in dash.json
         self.prefs = self.current_prefs()

@@ -2761,6 +2761,87 @@ class OwnVariants(Rig, unittest.TestCase):
             self.assertIn("deleted, kept for the record", run())
 
 
+class Sorting(Rig, unittest.TestCase):
+    """o / O and a click on a column's heading: the order the variants box lists them in, kept with the screen's prefs."""
+
+    def rows(self):
+        return [{"name": "a", "pnl": 5.0, "hours": 9, "win": 0.9, "t": 1.0, "per_contract": 0.01, "entries": 30},
+                {"name": "B", "pnl": -2.0, "hours": 20, "win": 0.95, "t": None, "per_contract": -0.02, "entries": 40},
+                {"name": "c", "pnl": 0.0, "hours": 0, "win": None, "t": None, "per_contract": None, "entries": 0},
+                {"name": "d", "pnl": 12.0, "hours": 3, "win": 0.8, "t": 2.5, "per_contract": 0.04, "entries": 10}]
+
+    def test_ordered(self):
+        from tern import dash
+        names = lambda vs: [v["name"] for v in vs]
+        vs = self.rows()
+        self.assertEqual(names(dash.ordered(vs, [], "listed", False)), ["a", "B", "c", "d"])
+        self.assertEqual(names(dash.ordered(vs, [], "listed", True)), ["d", "c", "B", "a"])    # newest first
+        self.assertEqual(names(dash.ordered(vs, [], "pnl", False)), ["d", "a", "c", "B"])
+        self.assertEqual(names(dash.ordered(vs, [], "pnl", True)), ["B", "c", "a", "d"])
+        self.assertEqual(names(dash.ordered(vs, [], "win", False)), ["B", "a", "d", "c"])       # no rate yet: last
+        self.assertEqual(names(dash.ordered(vs, [], "win", True)), ["d", "a", "B", "c"])        # either way
+        self.assertEqual(names(dash.ordered(vs, [], "t", False)), ["d", "a", "B", "c"])         # equal: the engine's order
+        self.assertEqual(names(dash.ordered(vs, [], "hours", False)), ["B", "a", "d", "c"])
+        self.assertEqual(names(dash.ordered(vs, [], "name", False)), ["a", "B", "c", "d"])      # not by case
+        self.assertEqual(names(dash.ordered(vs, ["c", "a"], "pnl", False)), ["a", "c", "d", "B"])   # favorites first
+        self.assertEqual(dash.sort_pref("pnl-up"), ("pnl", True))
+        for bad in ("pnl-down", "nope", 3, None, ""):
+            self.assertEqual(dash.sort_pref(bad), ("listed", False))
+
+    def test_o_cycles_O_turns_it_around_and_it_is_kept(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.press("5")
+            self.assertIn("order", self.text())
+            was = [v["name"] for v in scr.st["variants"]]
+            self.press("o")
+            self.assertEqual((scr.sort, scr.sort_up), ("pnl", False))
+            self.assertIn("P&L, most first", scr.flash)
+            self.press("O")
+            self.assertEqual((scr.sort, scr.sort_up), ("pnl", True))
+            self.press("o")
+            self.assertEqual((scr.sort, scr.sort_up), ("hours", False))      # the next one starts going down
+            with open(os.path.join(d, "dash.json")) as fh:
+                self.assertEqual(json.load(fh)["sort"], "hours")
+            from tern import dash, web
+            from unittest import mock
+            with mock.patch.object(dash, "Pal", web.WebPal):
+                again = dash.Screen(web.VTerm(40, 120), d)
+            self.assertEqual((again.sort, again.sort_up), ("hours", False))
+            for _ in range(len(dash.SORTS) - 2):
+                self.press("o")
+            self.assertEqual(scr.sort, "listed")
+            self.assertEqual([v["name"] for v in scr.st["variants"]], was)
+            self.press("3", "o")                                             # another box: not its key
+            self.assertEqual(scr.sort, "listed")
+
+    def test_a_click_on_a_heading(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.press("5")
+            at = next(h for h in scr.hits if h[3] == "sort" and h[4] == "win")
+            scr.click(at[0], at[1] + 1); self.sync()
+            self.assertEqual((scr.sort, scr.sort_up), ("win", False))
+            self.assertIn("▼", "".join(scr.s.ch[at[0]]))
+            scr.click(at[0], at[1] + 1); self.sync()
+            self.assertEqual((scr.sort, scr.sort_up), ("win", True))
+            at = next(h for h in scr.hits if h[3] == "sort" and h[4] == "variant")
+            scr.click(at[0], at[1]); self.sync()
+            self.assertEqual(scr.sort, "listed")                             # "variant": back to as listed, then by name
+            scr.click(at[0], at[1]); self.sync()
+            self.assertEqual(scr.sort, "name")
+            self.assertIn("name▼", self.text())
+            scr.click(at[0], at[1]); self.sync()
+            self.assertEqual(scr.sort, "listed")
+
+    def test_the_browser_sorts_its_own(self):
+        from tern import web
+        self.assertIn("o", web.VIEW_KEYS); self.assertIn("O", web.VIEW_KEYS)
+        self.assertEqual(web.clean_prefs({"sort": "t-up"})["sort"], "t-up")
+        self.assertNotIn("sort", web.clean_prefs({"sort": ["t"]}))
+
+
 class Favorites(Rig, unittest.TestCase):
     """f: favorite variants stay at the top of the variants box, kept with the screen's prefs."""
 
