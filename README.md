@@ -611,6 +611,7 @@ The major ones, newest first.
 
 | Date | Change |
 |---|---|
+| 2026-12-04 | Vol on show: the spot box has a line under the price with the coin's vol over the last hour (bp a minute), whether live's (or the selected) variant is buying or skipping under its vol limit, and how many variants with a vol limit skip now. The variants box marks those skipping with `vol>7.6` and says why on its bottom line. The phone shows the same: the vol line on home, a "skipping · vol" tag in the list and the reason on the variant's page. |
 | 2026-12-01 | The variants box sorts: `o` cycles as listed, P&L, hours, entries, ¢ a contract, win rate, t and name, `O` turns it around (as listed becomes newest first), and a click on a column's heading sorts by it. Favorites stay on top. |
 | 2026-12-03 | A start column: the variants box shows each variant's paper start (the purse it began with), and `o` or a click on the heading sorts by it. The phone's variants list and each variant's page show it too. |
 | 2026-11-29 | **Tiles that mean something:** the app's top tiles show the live book's real money (its P&L while live, its balance when off), how many variants are up today, and the variant with the best record so far (tap it to open it). They no longer add every variant's paper record together, since the variants buy the same strikes and a sum counted one bet many times. |

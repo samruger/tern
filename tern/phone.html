@@ -69,6 +69,7 @@
   .slots span { padding: 4px 9px; border-radius: 4px; background: var(--fill); color: var(--grey); font-size: 14px; }
   .slots .done { color: var(--up); } .slots .next { color: var(--bg); background: var(--warn); font-weight: 700; }
   .tag { font-size: 13px; padding: 1px 8px; border-radius: 999px; background: var(--fill); color: var(--grey); white-space: nowrap; }
+  .tag.skip { color: var(--warn); }
   .tag.live { background: var(--dn); color: var(--bg); font-weight: 700; } .tag.sel { background: var(--up); color: var(--bg); font-weight: 700; } .tag.pass { color: var(--up); }
   .act { display: flex; align-items: center; justify-content: center; min-height: 50px; width: 100%; margin-top: 18px; border-radius: 12px; background: var(--tab); color: var(--tabtext); font-weight: 700; text-align: center; text-decoration: none; padding: 8px 14px; }
   .act.off { background: var(--fill); color: var(--grey); font-weight: 400; }
@@ -349,6 +350,16 @@
   const stats = (list, cls) => el("dl", { cls }, list.map(([l, t, r]) => el("div", {}, el("dt", {}, l), el("dd", { cls: r || "val" }, t))));
   const meter = (f, ok) => el("div.meter", { cls: ok ? "ok" : "" }, el("i", { style: { width: Math.round(f * 100) + "%" } }));
   const none = t => el("p.quiet", {}, t);
+  const VOLK = { grey: "quiet", val: "val", up: "up", dn: "dn", warn: "warn" };
+  function volLine(parts) {                                 // the coin's vol over the last hour, and what the vol limits make of it
+    if (!parts || !parts.length) return null;
+    const out = [], [first, ...rest] = parts.map(([t, k]) => [t.trim(), k]);
+    let cur = [first];
+    for (const p of rest) (p[0] ? cur.push(p) : (out.push(cur), cur = []));
+    out.push(cur);
+    return el("div.line.small", { "data-k": "vol", style: { "margin-top": "8px" } }, out.filter(g => g.length).map(g => el("span", {}, g.map(([t, k], i) =>
+      el(k === "variant" ? "b" : "span", { cls: VOLK[k] || "", style: k === "variant" ? { color: "var(--variant)" } : null }, (i ? " " : "") + t)))));
+  }
   function hourLine(h) {
     if (!h || !h.left) return null;
     const next = h.slots.find(s => s.state === "next");
@@ -370,7 +381,7 @@
   const openRows = list => list.length ? rows(...list.map(p => betRow(p, el("b", { cls: p.role }, p.pnl), `${p.avg}¢ now ${p.mark}¢, closes in ${p.closes}` + (p.exit ? ` · ${p.exit}` : "")))) : none("No open positions.");
   const plus = (a, foot) => ({ vals: a, grad: theme.grads[a.length && a[a.length - 1] >= 0 ? "eq_up" : "eq_dn"], zero: true, fmt: v => (v < 0 ? "-$" : "$") + Math.abs(v).toFixed(Math.abs(v) < 100 ? 1 : 0), foot,
     marks: [{ v: 0, color: pal[theme.grey], text: "$0", faint: true }], none: "the curve starts after a couple of settled hours" });
-  const tags = v => [v.selected && el("span.tag.sel", {}, "selected"), v.live && el("span.tag.live", {}, "live"), !v.on && el("span.tag", {}, "off"), v.passed && el("span.tag.pass", {}, "✓ gate")];
+  const tags = v => [v.selected && el("span.tag.sel", {}, "selected"), v.live && el("span.tag.live", {}, "live"), !v.on && el("span.tag", {}, "off"), v.passed && el("span.tag.pass", {}, "✓ gate"), v.skip && el("span.tag.skip", { title: v.skip }, "skipping · vol")];
   const back = (to, name) => el("a", { href: "#/" + to, cls: "quiet", style: { "text-decoration": "none", display: "inline-block", padding: "9px 16px 11px 0" } }, "‹ " + name);
   const title = (t, ...more) => el("h1", {}, t, ...more);
   const ago = t => { const s = Math.max(0, (last.now || Date.now() / 1000) - t); return s < 90 ? Math.round(s) + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 129600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " d"; };
@@ -399,7 +410,7 @@
   const PAGES = {
     home(d, x) {
       const v = x.variant;
-      return [coinPick(d), priceLine(d, x.chart), spotChart(d, x.chart), pick("chart", d.charts.map(c => [c, c]), d.chart, "mini"), hourLine(x.hour),
+      return [coinPick(d), priceLine(d, x.chart), volLine(x.vol), spotChart(d, x.chart), pick("chart", d.charts.map(c => [c, c]), d.chart, "mini"), hourLine(x.hour),
         fleet(x.fleet, true),
         v && [el("h2", {}, v.title, el("span", {}, x.view === "live" ? "the live book" : "on paper")), stats([...x.money, ...(x.view === "live" ? [] : [["today", usd(v.today, true), role(v.today)], ["win", v.win, ""]])]),
           chart("pnl", "mid", plus(v.curve, "P&L by hour, on paper"), `P&L of ${v.title}: ${v.pnl}`), gateLines(v.gate, true)],
@@ -452,7 +463,7 @@
     variant(d, x) {
       if (x.none) return [back("variants", "variants"), none(x.none[0].toUpperCase() + x.none.slice(1) + ".")];
       return [back("variants", "variants"), title(x.title, x.fav && el("span", { style: { color: "var(--key)" }, "aria-label": "favorite" }, " ♥"), ...tags(x)),
-        x.about ? el("p.about", {}, x.about) : el("p.quiet", {}, "No description yet."), x.desc && el("p.quiet.small", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), el("div.price", { cls: x.role }, x.pnl),
+        x.about ? el("p.about", {}, x.about) : el("p.quiet", {}, "No description yet."), x.desc && el("p.quiet.small", {}, x.desc), x.since && el("p.quiet", {}, `started over ${x.since}`), x.skip && el("p.warn.small", {}, x.skip + "."), el("div.price", { cls: x.role }, x.pnl),
         chart("variant", "tall", plus(x.curve, `P&L over its last ${x.points} hours`), `P&L ${x.pnl}`), stats(x.stats.slice(1), "three"),
         x.selected ? el("div.act.off", {}, "selected: the book and gate show it") : el("button.act", { "data-set": "variant", "data-v": x.name }, "Select " + x.title),
         el("p.quiet.small", { style: { "margin-top": "8px" } }, "Selecting changes what you see here, nothing that trades."), controls() && controls().variant(x),

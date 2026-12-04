@@ -5023,6 +5023,39 @@ class Phone(Rig, unittest.TestCase):
             scr.st["live"] = {"equity": 47.0, "start": 50.0}
             self.assertEqual(self.page(scr, "home")["fleet"]["live"]["role"], "dn")
 
+    VOL = """
+      const wait = async (f, ms = 8000) => { for (let t = 0; t < ms; t += 50) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };
+      const $ = s => document.querySelector(s);
+      const out = {};
+      window.addEventListener("load", async () => {
+        location.hash = "#/home";
+        out.home = await wait(() => $('[data-k="vol"]') && $('[data-k="vol"]').textContent);
+        location.hash = "#/variants";
+        out.calm = await wait(() => $('[data-k="calm"]') && $('[data-k="calm"]').textContent);
+        out.base = $('[data-k="base"]') && $('[data-k="base"]').textContent;
+        location.hash = "#/variant/calm";
+        out.page = await wait(() => $("p.warn") && $("p.warn").textContent);
+        const pre = document.createElement("pre"); pre.id = "out"; pre.textContent = JSON.stringify(out); document.body.append(pre);
+      });
+    """
+
+    def test_the_app_shows_the_coins_vol_and_who_it_stops(self):
+        import collections, shutil, time
+        if not shutil.which("chromium"):
+            raise unittest.SkipTest("needs chromium")
+        with tempfile.TemporaryDirectory() as d:
+            k, hub = self.hub(d)
+            now = time.time()
+            k.spot.products.add("BTC-USD"); k.spot.sec["BTC-USD"] = collections.deque()
+            k.spot.minute["BTC-USD"] = collections.deque([[now - 60 * i, 60000.0 + (200.0 if i % 2 else 0.0)] for i in range(90, -1, -1)])
+            self.sync()
+            got, _ = self.browse(hub, d, stub=False, control=False, drive=self.VOL)
+            self.assertRegex(got["home"], r"vol \d+\.\d bp a minute, last hour")
+            self.assertIn("with a vol limit skipping", got["home"])
+            self.assertIn("skipping · vol", got["calm"])
+            self.assertNotIn("skipping", got["base"])
+            self.assertIn("skips now: BTC vol", got["page"])
+
     def test_the_app_shows_and_edits_a_description(self):
         import shutil
         if not shutil.which("chromium"):
@@ -7943,3 +7976,79 @@ class Descriptions(Rig, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VolNow(Rig, unittest.TestCase):
+    """The coins' vol over the last hour, and what the vol limits make of it, on the spot box, the variants box and the app."""
+
+    def spot(self, scr, wild: bool):
+        import time
+        now = time.time()
+        px = (lambda i: 60000.0 + (200.0 if i % 2 else 0.0)) if wild else (lambda i: 60000.0 + i)
+        scr.raw["spot"] = {"BTC-USD": {"now": 60000.0, "min": [[now - 60 * i, px(i)] for i in range(90, -1, -1)]}}
+        scr.apply_selected(); scr.read = lambda: None
+
+    def vol_line(self):
+        return next((l for l in self.text().splitlines() if "bp a minute" in l or "│ vol " in l), "")
+
+    def test_the_spot_box_says_the_coins_vol_and_what_it_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            scr.variant = "calm"
+            self.spot(scr, wild=True)
+            self.press("1")
+            line = self.vol_line()
+            self.assertIn("bp a minute, last hour", line)
+            self.assertIn(f"{scr.vn('calm')} skipping, over its 7.6", line)
+            self.assertRegex(line, r"[1-9]\d* of \d+ with a vol limit skipping")
+            self.spot(scr, wild=False)
+            self.press("1")
+            line = self.vol_line()
+            self.assertIn(f"{scr.vn('calm')} buying, under its 7.6", line)
+            self.assertIn("0 of", line)
+
+    def test_live_s_variant_comes_first_and_a_gap_is_said(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.spot(scr, wild=True)
+            scr.raw["live_enabled"], scr.raw["live_cfg"] = True, {"variant": "calm"}
+            parts = scr.vol_line("BTC-USD")
+            self.assertIn(("(live)" , "dn"), [(t.strip(), c) for t, c in parts])
+            scr.raw["spot"] = {"BTC-USD": {"now": 60000.0, "min": []}}
+            scr.apply_selected()
+            self.assertIn(("not a full hour of prices yet", "warn"), scr.vol_line("BTC-USD"))
+
+    def test_the_variants_box_marks_the_ones_their_vol_limit_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.spot(scr, wild=True)
+            scr.var_sel = "calm"
+            self.press("5")
+            rows = self.text().splitlines()
+            self.assertIn("vol>7.6", next(l for l in rows if f" {scr.vn('calm')} " in l))
+            self.assertNotIn("vol>", next(l for l in rows if f" {scr.vn('base')} " in l))
+            self.assertIn(f"{scr.vn('calm')} skips now: BTC vol", self.text())
+            self.spot(scr, wild=False)
+            self.press("5")
+            self.assertNotIn("vol>", self.text())
+
+    def test_the_app_shows_it_too(self):
+        from tern import phone
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.spot(scr, wild=True)
+            home = phone.page(scr, {"page": "home", "arg": None})["data"]
+            self.assertTrue(any("bp a minute" in t for t, _ in home["vol"]))
+            rows = {r["name"]: r for r in phone.page(scr, {"page": "variants", "arg": None})["data"]["rows"]}
+            self.assertIn("skips now: BTC vol", rows["calm"]["skip"])
+            self.assertEqual(rows["base"]["skip"], "")
+            one = phone.page(scr, {"page": "variant", "arg": "calm"})["data"]
+            self.assertIn("over its 7.6", one["skip"])
+
+    def test_a_15_minute_series_has_its_coins_vol(self):
+        with tempfile.TemporaryDirectory() as d:
+            k, scr = self.setup(d)
+            self.spot(scr, wild=True)
+            v = scr.vols(["KXBTC15M", "KXBTCD"])
+            self.assertIsNotNone(v["KXBTC15M"])
+            self.assertEqual(v["KXBTC15M"], v["KXBTCD"])

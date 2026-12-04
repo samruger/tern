@@ -160,9 +160,10 @@ def ran(began, now: float | None = None) -> str:
     return "under 1h" if h < 1 else f"{h}h" if h < 24 else f"{h // 24}d {h % 24}h"
 
 
-def variant(scr, v: dict) -> dict:
-    """A variant's row."""
+def variant(scr, v: dict, vols: dict | None = None) -> dict:
+    """A variant's row. vols is scr.coin_vols(), worked out once for a list."""
     st, today = scr.st, v.get("today") or [0, 0, 0]
+    lim = scr.vol_skip(v, scr.coin_vols() if vols is None else vols) if v.get("on", True) else None
     return {"name": v["name"], "title": scr.vn(v["name"]), "on": v.get("on", True), "own": bool(v.get("own")),
             "selected": v["name"] == scr.variant, "live": bool(v.get("live") and st.get("live_enabled")),
             "pnl": dash.money(v["pnl"], True), "role": signed(v["pnl"]), "n": v["pnl"], "today": today[0],
@@ -171,7 +172,8 @@ def variant(scr, v: dict) -> dict:
             "ct": f"{v['per_contract'] * 100:+.2f}¢" if v.get("per_contract") is not None else "-",
             "passed": bool((v.get("gate") or {}).get("passed")), "stopped": bool(v.get("stopped")),
             "start": dash.money((v.get("rule") or {}).get("paper_capital")), "purse": dash.purse((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or "",
-            "fav": v["name"] in scr.favs, "ran": ran(v.get("began")), "about": v.get("about") or ""}
+            "fav": v["name"] in scr.favs, "ran": ran(v.get("began")), "about": v.get("about") or "",
+            "skip": scr.skip_text(scr.vn(v["name"]), lim) if lim and lim[1] else ""}
 
 
 def book_view(scr) -> str:
@@ -225,7 +227,7 @@ def fleet(scr) -> dict:
 def home(scr, arg) -> dict:
     v = scr.vrow(scr.variant)
     b = scr.st.get(book_view(scr)) or {}
-    return {"chart": spot_chart(scr), "hour": hour(scr), "view": book_view(scr),
+    return {"chart": spot_chart(scr), "vol": scr.vol_line(cfgmod.SERIES[scr.series]), "hour": hour(scr), "view": book_view(scr),
             "money": [[l, t, ROLE.get(c, "")] for l, t, c in scr.book_money(b)[:4]] if b else [],
             "variant": {**variant(scr, v), "gate": gate_of(v), "curve": thin(v.get("curve") or [], 80)} if v else None,
             "open": positions(scr, b), "fleet": fleet(scr)}
@@ -301,7 +303,8 @@ def book(scr, arg) -> dict:
 
 
 def variants(scr, arg) -> dict:
-    return {"rows": [{**variant(scr, v), "curve": thin(v.get("curve") or [], 40)} for v in scr.st.get("variants") or []],
+    vols = scr.coin_vols()
+    return {"rows": [{**variant(scr, v, vols), "curve": thin(v.get("curve") or [], 40)} for v in scr.st.get("variants") or []],
             "fleet": fleet(scr)}
 
 
@@ -382,7 +385,7 @@ def gate(scr, arg) -> dict:
                      {"name": "authenticated", "ok": st.get("mode") == "live", "error": st.get("live_error") or ""}],
             "limits": [["at risk", f"${rule.get('max_risk', 0):,.0f}"], ["an order", f"${rule.get('max_order', 0):,.0f}"],
                        ["a day", f"-${rule.get('day_loss', 0):,.0f}"]], "note": note,
-            "rows": [variant(scr, r) for r in st.get("variants") or []]}
+            "rows": [variant(scr, r, vols) for vols in [scr.coin_vols()] for r in st.get("variants") or []]}
 
 
 def report_list(scr, arg) -> dict:

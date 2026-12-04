@@ -443,14 +443,16 @@ HELP_WIDTH = 96                                   # the prose wraps here at the 
 # the boxes and the status line: (number, name, what it shows)
 HELP_BOXES = [
     ("¹", "spot", "the coin's price, with its change, high and low over the span and the strike; (c) cycles the span: 5m 15m 1h 24h; "
-                  "under it, what the swing variants' signals read now (↑ ↓ ·)"),
+                  "then its vol: how much it moved a minute over the last hour, in bp, and whether that keeps live's (or the "
+                  "selected) variant from buying, with how many variants with a vol limit skip now; "
+                  "under the chart, what the swing variants' signals read now (↑ ↓ ·)"),
     ("²", "contract", "one strike as a bet (\"BTC above $61,900?\", on 15 minutes \"BTC up from $59,964?\"): YES and NO bid/ask in cents, YES's price this hour on "
                       "0-100¢ (◀ now; green/red: where the rule buys YES/NO), and how far it is from being bought. Starts on the nearest ★"),
     ("³", "ladder", "every strike high to low: bid, ask, probability bar, spread, volume and your position; ★ marks the band. "
                     "↑↓ picks the strike the contract box shows. On a 15-minute variant: the quarter hour's one market"),
     ("⁴", "book", "the selected variant's money and record, its open positions (a swing one's with where it sells: →target ✕stop), "
                   "and what settled, was sold and was filled; (V) switches paper / live"),
-    ("⁵", "variants", "each variant's hours, entries, P&L, ¢ a contract, win rate, t, and gate progress (yellow: still short); "
+    ("⁵", "variants", "each variant's hours, entries, P&L, ¢ a contract, win rate, t, and gate progress (yellow: still short; vol>7.6: its vol limit skips now); "
                       "● selected, L live's, + one you made, ♥ a favorite (f; favorites stay at the top), ⇅ swing, 15m on the 15-minute "
                       "markets; the highlighted one's P&L by hour below"),
     ("⁶", "log", "what the engine did, newest at the bottom; scroll back with ↑↓. On its right: the coins, the selected variant's "
@@ -1223,6 +1225,13 @@ class Screen:
         cx = x + 2
         for text, attr in head:
             self.put(y + 1, cx, text, attr); cx += len(text)
+        kinds = {"grey": P(P.grey), "val": P(WHITE, bold=True), "up": P(GREEN, bold=True), "dn": P(RED, bold=True),
+                 "warn": P(YELLOW, bold=True), "variant": P(P.c("variant"), bold=True)}
+        cx, gh, top = x + 2, gh - 1, y + 3                 # the vol line: what the vol limits make of the last hour
+        for text, kind in self.vol_line(prod):
+            if cx + len(text) > x + w - 2:
+                break
+            self.put(y + 2, cx, text, kinds[kind]); cx += len(text)
         sigs = (self.st.get("signals") or {}).get(prod.split("-")[0]) or {}
         if sigs:                                         # what the swing variants' signals read now, under the chart
             gh -= 1
@@ -1237,16 +1246,16 @@ class Screen:
         ticks = [round(k * (gh - 1) / 4) for k in range(5)]
         at = lambda r: hi - (hi - lo) * r / max(1, gh - 1)
         dim = P.t["fill"] if P.many else P.grey
-        self.graph(y + 2, x + 1, gh, gw, vals, lo, hi, P.grad("spot"),
+        self.graph(top, x + 1, gh, gw, vals, lo, hi, P.grad("spot"),
                    ([(strike, YELLOW)] if strike else []) + [(at(r), dim) for r in ticks[1:-1]], fit=True)
         lx = x + 1 + gw + 1
         sr = int(round((hi - strike) / (hi - lo) * (gh - 1))) if strike and lo <= strike <= hi else None
         for r in ticks:
             if r != sr:
-                self.put(y + 2 + r, lx, px(at(r))[:10], P(self.P.grey))
+                self.put(top + r, lx, px(at(r))[:10], P(self.P.grey))
         if sr is not None:
-            self.put(y + 2 + sr, lx, px(strike)[:10], P(YELLOW, bold=True))
-        self.time_axis(y + 2 + gh, x + 1, gw, now - span, now)
+            self.put(top + sr, lx, px(strike)[:10], P(YELLOW, bold=True))
+        self.time_axis(top + gh, x + 1, gw, now - span, now)
 
     def time_axis(self, y: int, x: int, w: int, t0: float, t1: float) -> None:
         """Clock times under a chart that runs from t0 to t1 (now)."""
@@ -1496,6 +1505,7 @@ class Screen:
         elif si >= self.var_top + rows:
             self.var_top = si - rows + 1
         top = self.var_top
+        vols = self.coin_vols()
         for j, v in enumerate(vs[top:top + rows], start=top):
             yy = y + 2 + j - top
             self.hit(yy, x + 1, x + w - 1, "variant", v["name"])
@@ -1527,10 +1537,11 @@ class Screen:
             self.put(yy, at["t"], f"{t:>6}", R(tc, bold=v.get("t") is not None and abs(v["t"]) >= 2))
             cx = at["gate"]
             g = v.get("gate") or {}
+            lim = self.vol_skip(v, vols) if on else None
             if not on:
                 self.put(yy, cx, "off", R(RED, bold=True))
             elif g.get("passed"):
-                self.put(yy, cx, "✓ passed", R(GREEN, bold=True))
+                self.put(yy, cx, "✓ passed ", R(GREEN, bold=True)); cx += 9
             else:
                 for c in g.get("checks", []):          # a passed check is a word; one still short shows how far
                     have = c["have"]
@@ -1541,6 +1552,8 @@ class Screen:
                     txt = ("✓" if c["ok"] else "") + txt
                     self.put(yy, cx, txt + " ", R(GREEN if c["ok"] else YELLOW))
                     cx += len(txt) + 1
+            if lim and lim[1] and cx + 8 <= x + w - 2:  # its vol limit keeps it from buying now
+                self.put(yy, cx, f"vol>{lim[0]:g}", R(YELLOW, bold=True))
         # the picked variant: what it is, its cumulative P&L by hour, and what enter would do
         if top > 0:
             self.put(y + 1, x + w - 2, "▲", P(YELLOW))
@@ -1583,6 +1596,8 @@ class Screen:
             tip, col = f"{name} is past its daily loss limit: no new entries until midnight", YELLOW
         elif cur.get("cash") is not None and cur["cash"] < (cur.get("rule") or {}).get("band_lo", 0) and not cur.get("open"):
             tip, col = f"{name} has {money(cur['cash'])} left: it buys nothing · R starts it over", YELLOW
+        elif (lim := self.vol_skip(cur, vols)) and lim[1]:
+            tip, col = self.skip_text(name, lim) + (" · L live trades it" if live else ""), RED if live else YELLOW
         elif live:
             tip, col = f"L live trades {name}" + (" · selected" if sel_ else ""), RED
         elif sel_:
@@ -2969,10 +2984,65 @@ class Screen:
         return ((self.st.get("spot") or {}).get(cfgmod.SERIES.get(series, "")) or {}).get("now")
 
     def vols(self, coins: list) -> dict:
-        """The coins' volatility over the last hour, worked out as the engine does (shadow.vol). Only coins the engine fetches
-        have one."""
+        """The coins' volatility over the last hour, worked out as the engine does (shadow.vol), hourly or 15-minute series
+        alike. Only coins the engine fetches have one."""
         spot = self.st.get("spot") or {}
-        return {c: shadowmod.vol((spot.get(cfgmod.SERIES.get(c, "")) or {}).get("min") or [], time.time()) for c in coins}
+        return {c: shadowmod.vol((spot.get(cfgmod.product(c)) or {}).get("min") or [], time.time()) for c in coins}
+
+    def coin_vols(self) -> dict:
+        """Every coin's volatility over the last hour, by spot product (BTC-USD), as the engine works it out."""
+        spot, now = self.st.get("spot") or {}, time.time()
+        return {p: shadowmod.vol((spot.get(p) or {}).get("min") or [], now) for p in set(cfgmod.ALL_SERIES.values())}
+
+    @staticmethod
+    def vol_skip(v: dict, vols: dict) -> tuple | None:
+        """A variant's vol limit now: (its limit, [(coin, vol or None for a gap), ...] that it skips), or None when it has
+        no limit. vols is coin_vols(). A swing variant has none: the limit is the favorites' rule's."""
+        r = (v or {}).get("rule") or {}
+        mv = r.get("max_vol")
+        if mv is None or r.get("style") == "swing":
+            return None
+        skips, seen = [], set()
+        for s in r.get("series") or []:
+            p = cfgmod.product(s)
+            if p not in seen:
+                seen.add(p)
+                x = vols.get(p)
+                if shadowmod.too_wild(mv, x):
+                    skips.append((cfgmod.coin(s), x))
+        return mv, skips
+
+    @staticmethod
+    def skip_text(name: str, lim: tuple) -> str:
+        """What a variant's vol limit is doing now, in a line: "calm skips now: BTC vol 16.8 bp a minute, over its 7.6"."""
+        mv, skips = lim
+        what = ", ".join(f"{c} vol {x:.1f}" if x is not None else f"{c} has a gap in its prices" for c, x in skips)
+        return f"{name} skips now: {what}" + (" bp a minute" if any(x is not None for _, x in skips) else "") + f", over its {mv:g}"
+
+    def vol_line(self, prod: str) -> list:
+        """The coin's volatility over the last hour and what the vol limits make of it, as (text, kind) pieces; kind is
+        grey, val, up, dn, warn or variant. The spot box and the app's home page show it: when a vol limit keeps a
+        variant (live's, say) from buying, this says so."""
+        vols = self.coin_vols()
+        v, coin = vols.get(prod), prod.split("-")[0]
+        out = [("vol ", "grey")] + ([("not a full hour of prices yet", "warn")] if v is None else
+                                     [(f"{v:.1f}", "val"), (" bp a minute, last hour", "grey")])
+        lim = []
+        for r in self.st.get("variants") or []:
+            s = self.vol_skip(r, vols)
+            if s and r.get("on", True) and any(cfgmod.product(x) == prod for x in r["rule"]["series"]):
+                lim.append((r["name"], s, any(c == coin for c, _ in s[1])))
+        if not lim:
+            return out
+        live = self.live_variant() if self.armed() else None
+        pick = next((x for x in lim if x[0] == live), None) or next((x for x in lim if x[0] == self.variant), None)
+        if pick:
+            name, (mv, _), skip = pick
+            out += [("   ", "grey"), (self.vn(name), "variant")] + ([(" (live)", "dn")] if name == live else []) + \
+                [(f" skipping, over its {mv:g}" if skip else f" buying, under its {mv:g}", "warn" if skip else "up")]
+        n = sum(1 for x in lim if x[2])
+        out += [("   ", "grey"), (f"{n} of {len(lim)} with a vol limit skipping", "warn" if n else "grey")]
+        return out
 
     def gate_now(self, row, w: int) -> list:
         """How far each variant is on one of the gate's checks."""
