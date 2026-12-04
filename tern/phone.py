@@ -170,7 +170,7 @@ def variant(scr, v: dict) -> dict:
             "win": f"{v['win']:.0%}" if v.get("win") is not None else "-", "t": f"{v['t']:+.2f}" if v.get("t") is not None else "-",
             "ct": f"{v['per_contract'] * 100:+.2f}¢" if v.get("per_contract") is not None else "-",
             "passed": bool((v.get("gate") or {}).get("passed")), "stopped": bool(v.get("stopped")),
-            "start": dash.money((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or "",
+            "start": dash.money((v.get("rule") or {}).get("paper_capital")), "purse": dash.purse((v.get("rule") or {}).get("paper_capital")), "since": v.get("since") or "",
             "fav": v["name"] in scr.favs, "ran": ran(v.get("began")), "about": v.get("about") or ""}
 
 
@@ -325,6 +325,7 @@ def one_variant(scr, arg) -> dict:
     view = (scr.st.get("views") or {}).get(v["name"]) or {}
     today = v.get("today") or [0, 0, 0]
     stats = [["P&L", dash.money(v["pnl"], True), signed(v["pnl"])], ["today", dash.money(today[0], True), signed(today[0])],
+             ["start", dash.purse((v.get("rule") or {}).get("paper_capital")), ""],
              ["equity", dash.money(view.get("equity")), ""], ["cash", dash.money(view.get("cash")), ""], ["win", variant(scr, v)["win"], ""],
              ["a contract", variant(scr, v)["ct"], signed(v.get("per_contract"))], ["entries", f"{v['entries']:,}", ""],
              ["hours", f"{v['hours']:,}", ""], ["t", variant(scr, v)["t"], ""], ["won today", f"{today[2]} of {today[1]}" if today[1] else "-", ""]]

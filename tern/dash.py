@@ -156,6 +156,15 @@ def money(x, sign: bool = False) -> str:
     return ("+" + s) if sign else s
 
 
+def purse(x) -> str:
+    """A paper start, short: $100, $1,000, $2.5k past $9,999, cents only when it has them."""
+    if x is None:
+        return "-"
+    if x >= 10_000:
+        return f"${x / 1000:,.4g}k"
+    return f"${x:,.0f}" if float(x).is_integer() else f"${x:,.2f}"
+
+
 def clock(sec: float) -> str:
     s = int(max(0, sec))
     if s >= 3600:
@@ -497,8 +506,8 @@ HELP_KEYS = [
                 ("", "another variant's settings can't be saved"),
                 ("f", "favorite: it stays at the top"),
                 ("o O", "order the list: as listed, P&L, hours,"),
-                ("", "entries, ¢/ct, win, t, name; O turns it"),
-                ("", "around; or click a column's heading"),
+                ("", "entries, ¢/ct, win, t, start, name;"),
+                ("", "O turns it around; or click a heading"),
                 ("space", "turn it on / off (asks y)"),
                 ("D", "delete it, if it is one you made"),
                 ("r", "rename it: its record takes the new name"),
@@ -562,9 +571,10 @@ SORTS = {
     "cents": (lambda v: v.get("per_contract"), "¢ a contract, most first", "¢ a contract, least first"),
     "win": (lambda v: v.get("win"), "win rate, highest first", "win rate, lowest first"),
     "t": (lambda v: v.get("t"), "t, highest first", "t, lowest first"),
+    "start": (lambda v: (v.get("rule") or {}).get("paper_capital"), "paper start, biggest first", "paper start, smallest first"),
     "name": (None, "name, A to Z", "name, Z to A"),
 }
-SORT_COLUMN = {"hours": "hours", "entries": "entries", "P&L": "pnl", "¢/ct": "cents", "win": "win", "t": "t"}
+SORT_COLUMN = {"start": "start", "hours": "hours", "entries": "entries", "P&L": "pnl", "¢/ct": "cents", "win": "win", "t": "t"}
 
 
 def sort_pref(text) -> tuple[str, bool]:
@@ -1453,8 +1463,8 @@ class Screen:
                 ("15m" if (v.get("rule") or {}).get("timeframe") == "15m" else "") for v in vs}
         tw = 5 if any(t.strip() for t in tags.values()) else 0          # swing ⇅ and 15m, after the name
         nw = max([8] + [len(self.vn(n)) + 2 * (n in self.favs) for n in names]) + tw   # as wide as the longest name (and ♥)
-        cols = [("hours", 5), ("entries", 7), ("P&L", 9), ("¢/ct", 6), ("win", 4), ("t", 6)]
-        gap = 1 + max(0, min(4, (w - 7 - nw - 37 - 7 - 26) // 7))   # between the columns: what the width allows
+        cols = [("start", 6), ("hours", 5), ("entries", 7), ("P&L", 9), ("¢/ct", 6), ("win", 4), ("t", 6)]
+        gap = 1 + max(0, min(4, (w - 7 - nw - sum(c for _, c in cols) - 7 - 26) // (len(cols) + 1)))   # between the columns: what the width allows
         at, cx = {}, x + 5 + nw
         mark = P(self.P.c("key"), bold=True)
         arrow = "▲" if self.sort_up else "▼"
@@ -1508,6 +1518,7 @@ class Screen:
             pc = f"{v['per_contract']*100:+.2f}" if v.get("per_contract") is not None else "-"
             win = f"{v['win']:.0%}" if v.get("win") is not None else "-"
             t = f"{v['t']:+.2f}" if v.get("t") is not None else "-"
+            self.put(yy, at["start"], f"{purse((v.get('rule') or {}).get('paper_capital')):>6}", row)   # its paper start
             self.put(yy, at["hours"], f"{v['hours']:>5}", row); self.put(yy, at["entries"], f"{v['entries']:>7}", row)
             pnl_c = R(GREEN if v["pnl"] >= 0 else RED, bold=True)
             self.put(yy, at["P&L"], f"{v['pnl']:>+9.2f}", pnl_c)

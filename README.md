@@ -343,7 +343,7 @@ Requests are signed (Ed25519 or RSA-PSS) in pure Python, checked against openssl
 | variants | `enter` | select the highlighted one |
 | variants | `e` | edit the highlighted one; `s` saves a new variant, `esc` discards |
 | variants | `f` | favorite: keep the highlighted one at the top of the list |
-| variants | `o` / `O` | order the list: as listed, P&L, hours, entries, ¢/ct, win, t, name / turn it around (or click a heading) |
+| variants | `o` / `O` | order the list: as listed, P&L, hours, entries, ¢/ct, win, t, start, name / turn it around (or click a heading) |
 | variants | `space` | turn the highlighted one on / off (asks `y`) |
 | variants | `D` `r` | delete / rename it |
 | variants | `R` | start it over: an empty record, the old one kept as an earlier run (asks `y`) |
@@ -612,6 +612,7 @@ The major ones, newest first.
 | Date | Change |
 |---|---|
 | 2026-12-01 | The variants box sorts: `o` cycles as listed, P&L, hours, entries, ¢ a contract, win rate, t and name, `O` turns it around (as listed becomes newest first), and a click on a column's heading sorts by it. Favorites stay on top. |
+| 2026-12-03 | A start column: the variants box shows each variant's paper start (the purse it began with), and `o` or a click on the heading sorts by it. The phone's variants list and each variant's page show it too. |
 | 2026-11-29 | **Tiles that mean something:** the app's top tiles show the live book's real money (its P&L while live, its balance when off), how many variants are up today, and the variant with the best record so far (tap it to open it). They no longer add every variant's paper record together, since the variants buy the same strikes and a sum counted one bet many times. |
 | 2026-11-29 | **A more polished app:** the phone pages use the phone's own type instead of the terminal font, with sections as cards and figures as tiles. Home adds today over every variant (total, how many are up, since start) and today's best and worst variants as bars from $0; the variants list keeps its compact rows and gets the same tiles on top; a variant's page opens on its description. |
 | 2026-11-29 | **Descriptions:** every variant has a few plain sentences on what it does, shown in the variants box and on the app's variant pages and list. `n` (or the app's describe button) edits one; it changes no setting or record. All current variants were described. |
